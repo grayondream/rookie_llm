@@ -5,13 +5,18 @@
 #include <spdlog/sinks/stdout_color_sinks.h>
 #include <spdlog/spdlog.h>
 
+#include <array>
 #include <cctype>
+#include <cstddef>
 #include <filesystem>
 #include <mutex>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
+
+#include "common/enum_name.h"
 
 namespace rookie::common {
 namespace {
@@ -90,6 +95,39 @@ constexpr bool equals_ignore_case(std::string_view lhs, std::string_view rhs) no
     }
     return true;
 }
+
+struct LowercaseEnumName {
+    std::array<char, 32> data{};
+    std::size_t size{0};
+
+    [[nodiscard]] constexpr std::string_view view() const noexcept {
+        return {data.data(), size};
+    }
+};
+
+constexpr char ascii_lower(char value) noexcept {
+    return value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
+}
+
+consteval LowercaseEnumName make_log_level_name(std::size_t index) {
+    LowercaseEnumName result;
+    auto name = enum_name(static_cast<LogLevel>(index));
+    if (name.size() > 1 && name.front() == 'k') {
+        name.remove_prefix(1);
+    }
+    for (char character : name) {
+        result.data[result.size++] = ascii_lower(character);
+    }
+    return result;
+}
+
+template <std::size_t... Indices>
+consteval auto make_log_level_names(std::index_sequence<Indices...>) {
+    return std::array<LowercaseEnumName, sizeof...(Indices)>{make_log_level_name(Indices)...};
+}
+
+constexpr auto kLogLevelNames =
+    make_log_level_names(std::make_index_sequence<kEnumCount<LogLevel>>{});
 
 }
 
@@ -182,52 +220,26 @@ void Logger::log(LogLevel level, std::string_view message) {
 }
 
 std::string_view to_string(LogLevel level) {
-    switch (level) {
-        case LogLevel::kTrace:
-            return "trace";
-        case LogLevel::kDebug:
-            return "debug";
-        case LogLevel::kInfo:
-            return "info";
-        case LogLevel::kWarn:
-            return "warn";
-        case LogLevel::kError:
-            return "error";
-        case LogLevel::kCritical:
-            return "critical";
-        case LogLevel::kOff:
-            return "off";
+    const auto index = static_cast<std::size_t>(level);
+    if (index >= kLogLevelNames.size()) {
+        return "info";
     }
-    return "info";
+    return kLogLevelNames[index].view();
 }
 
 bool parse_log_level(std::string_view name, LogLevel& out) noexcept {
-    if (equals_ignore_case(name, "trace")) {
-        out = LogLevel::kTrace;
-        return true;
+    for (std::size_t index = 0; index < kLogLevelNames.size(); ++index) {
+        if (equals_ignore_case(name, kLogLevelNames[index].view())) {
+            out = static_cast<LogLevel>(index);
+            return true;
+        }
     }
-    if (equals_ignore_case(name, "debug")) {
-        out = LogLevel::kDebug;
-        return true;
-    }
-    if (equals_ignore_case(name, "info")) {
-        out = LogLevel::kInfo;
-        return true;
-    }
-    if (equals_ignore_case(name, "warn") || equals_ignore_case(name, "warning")) {
+    if (equals_ignore_case(name, "warning")) {
         out = LogLevel::kWarn;
         return true;
     }
-    if (equals_ignore_case(name, "error") || equals_ignore_case(name, "err")) {
+    if (equals_ignore_case(name, "err")) {
         out = LogLevel::kError;
-        return true;
-    }
-    if (equals_ignore_case(name, "critical")) {
-        out = LogLevel::kCritical;
-        return true;
-    }
-    if (equals_ignore_case(name, "off")) {
-        out = LogLevel::kOff;
         return true;
     }
     return false;
