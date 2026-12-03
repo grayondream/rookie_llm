@@ -1,0 +1,6 @@
+build/
+docs/
+Agents.md
+progress.md
+todo.md
+.xmake/
