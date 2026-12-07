@@ -4,3 +4,7 @@ Agents.md
 progress.md
 todo.md
 .xmake/
+res/models/
+__pycache__/
+*.pyc
+.venv/

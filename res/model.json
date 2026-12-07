@@ -1,7 +1,10 @@
 [
     {
-        "name" : "unet-tu-resnet18",
-        "url" : "https://huggingface.co/smp-test-models/unet-tu-resnet18/tree/main",
-        "dst" : "models"
+        "repo_id": "smp-test-models/unet-tu-resnet18",
+        "revision": "8bce85a933fbaf9104835d1075407d316e1b60e0",
+        "local_dir": "models/unet-tu-resnet18",
+        "ignore_patterns": [
+            ".gitattributes"
+        ]
     }
 ]
