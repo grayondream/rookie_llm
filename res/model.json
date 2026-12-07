@@ -1,0 +1,7 @@
+[
+    {
+        "name" : "unet-tu-resnet18",
+        "url" : "https://huggingface.co/smp-test-models/unet-tu-resnet18/tree/main",
+        "dst" : "models"
+    }
+]
