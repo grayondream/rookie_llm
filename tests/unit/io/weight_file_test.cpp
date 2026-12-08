@@ -146,6 +146,27 @@ TEST(WeightFileTest, RejectsTruncatedTensorData) {
     EXPECT_EQ(result.status().code, StatusCode::IoError);
 }
 
+TEST(WeightFileTest, RejectsHugeTensorBeforeAllocation) {
+    const std::filesystem::path path = temp_path("huge.rkiw");
+    {
+        std::ofstream out{path, std::ios::binary};
+        write_header(out, 1);
+        write_u32(out, 1);
+        out.write("x", 1);
+        write_u32(out, 4);
+        write_i64(out, 1000000000);
+        write_i64(out, 1000000000);
+        write_i64(out, 1);
+        write_i64(out, 1);
+    }
+
+    const auto result = WeightFile::load(path.string());
+    std::filesystem::remove(path);
+
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code, StatusCode::IoError);
+}
+
 TEST(WeightFileTest, RejectsRankAboveFour) {
     const std::filesystem::path path = temp_path("rank5.rkiw");
     {

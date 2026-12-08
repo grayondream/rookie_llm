@@ -67,6 +67,22 @@ Status read_i64(std::ifstream& input, std::int64_t& value, const std::string& pa
     return Status::success();
 }
 
+Status ensure_remaining(std::ifstream& input, std::size_t bytes,
+                        const std::string& path) {
+    const std::streamoff offset = input.tellg();
+    input.seekg(0, std::ios::end);
+    const std::streamoff end = input.tellg();
+    input.seekg(offset);
+    if (end < offset) {
+        return truncated(path, offset);
+    }
+    const auto remaining = static_cast<std::size_t>(end - offset);
+    if (bytes > remaining) {
+        return truncated(path, offset);
+    }
+    return Status::success();
+}
+
 Status read_float_data(std::ifstream& input, std::vector<float>& data,
                        const std::string& path) {
     return read_exact(input, reinterpret_cast<char*>(data.data()),
@@ -129,6 +145,10 @@ Status read_tensor(std::ifstream& input, std::unordered_map<std::string, Tensor>
     if (numel > std::numeric_limits<std::size_t>::max() / sizeof(float)) {
         return Status::error(StatusCode::IoError,
                              path + ": tensor '" + name + "' byte count overflows");
+    }
+    status = ensure_remaining(input, numel * sizeof(float), path);
+    if (!status.ok()) {
+        return status;
     }
 
     std::vector<float> data(numel);
