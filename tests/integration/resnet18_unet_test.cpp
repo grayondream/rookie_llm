@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <utility>
@@ -19,6 +20,29 @@ using rookie::io::WeightFile;
 using rookie::tensor::Shape;
 using rookie::tensor::Tensor;
 
+float max_abs_diff(const Tensor& actual, const Tensor& expected) {
+    if (actual.shape() != expected.shape()) {
+        return std::numeric_limits<float>::infinity();
+    }
+    float max_diff = 0.0F;
+    for (std::size_t index = 0; index < actual.numel(); ++index) {
+        const float diff = std::abs(actual[index] - expected[index]);
+        if (!std::isfinite(diff)) {
+            return std::numeric_limits<float>::infinity();
+        }
+        max_diff = std::max(max_diff, diff);
+    }
+    return max_diff;
+}
+
+TEST(Resnet18UnetComparisonTest, NanDifferenceIsNotIgnored) {
+    Tensor actual{Shape{1},
+                  std::vector<float>{std::numeric_limits<float>::quiet_NaN()}};
+    Tensor expected{Shape{1}, std::vector<float>{0.0F}};
+
+    EXPECT_FALSE(std::isfinite(max_abs_diff(actual, expected)));
+}
+
 class Resnet18UnetIntegrationTest : public ::testing::Test {
 protected:
     void SetUp() override {
@@ -29,8 +53,10 @@ protected:
         if (!std::filesystem::exists(weight_path_) ||
             !std::filesystem::exists(input_path_) ||
             !std::filesystem::exists(output_path_)) {
-            GTEST_SKIP() << "local model files not found; run "
-                            "tools/convert/export_smp_unet.py first";
+            GTEST_SKIP() << "local model files not found; install "
+                            "tools/convert/requirements.txt and "
+                            "tools/convert/requirements-reference.txt, then run "
+                            "tools/convert/export_smp_unet.py";
         }
 
         auto loaded = rookie::io::load_resnet18_unet(weight_path_.string());
@@ -68,10 +94,7 @@ TEST_F(Resnet18UnetIntegrationTest, MatchesReferenceOutput) {
     const Tensor& out = actual.value();
     ASSERT_EQ(out.shape(), expected_->shape());
 
-    float max_diff = 0.0F;
-    for (std::size_t index = 0; index < out.numel(); ++index) {
-        max_diff = std::max(max_diff, std::abs(out[index] - (*expected_)[index]));
-    }
+    const float max_diff = max_abs_diff(out, *expected_);
     EXPECT_LT(max_diff, 1e-3F) << "max abs diff = " << max_diff;
 }
 
