@@ -93,6 +93,21 @@ def iter_model_tensors(model_dir: Path) -> Iterator[tuple[str, np.ndarray]]:
             yield name, np.ascontiguousarray(array, dtype="<f4")
 
 
+def load_torch_tensor(path: Path) -> np.ndarray:
+    try:
+        import torch
+    except ImportError as exc:
+        raise RuntimeError(
+            "torch is not installed; install PyTorch to export input/output tensors"
+        ) from exc
+
+    tensor = torch.load(path, map_location="cpu", weights_only=True)
+    if not torch.is_tensor(tensor):
+        raise ValueError(f"{path} does not contain a tensor")
+    array = tensor.detach().cpu().to(torch.float32).numpy()
+    return np.ascontiguousarray(array, dtype="<f4")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Convert an SMP UNet safetensors file into RKIW version 1."
@@ -115,6 +130,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="config.json path; defaults to <model-dir>/config.json",
     )
+    parser.add_argument(
+        "--skip-io",
+        action="store_true",
+        help="do not export input-tensor.pth/output-tensor.pth to RKIW",
+    )
     return parser
 
 
@@ -124,17 +144,37 @@ def main(argv: Sequence[str] | None = None) -> int:
     config_path = Path(args.config) if args.config is not None else model_dir / "config.json"
     output = Path(args.output) if args.output is not None else model_dir / "model.rkweight"
 
+    io_outputs = []
     try:
         config = json.loads(config_path.read_text(encoding="utf-8"))
         validate_config(config)
         tensors = list(iter_model_tensors(model_dir))
         count = write_weight_file(output, tensors)
         size = output.stat().st_size
+
+        if not args.skip_io:
+            for source_name, dest_name, tensor_name in (
+                ("input-tensor.pth", "input.rkiw", "input"),
+                ("output-tensor.pth", "output.rkiw", "output"),
+            ):
+                source = model_dir / source_name
+                if not source.exists():
+                    continue
+                try:
+                    array = load_torch_tensor(source)
+                except RuntimeError as exc:
+                    print(f"warning: {exc}", file=sys.stderr)
+                    break
+                destination = model_dir / dest_name
+                write_weight_file(destination, [(tensor_name, array)])
+                io_outputs.append(destination)
     except (OSError, ValueError, RuntimeError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
     print(f"Wrote {output} ({count} tensors, {size} bytes)")
+    for path in io_outputs:
+        print(f"Wrote {path} ({path.stat().st_size} bytes)")
     return 0
 
 

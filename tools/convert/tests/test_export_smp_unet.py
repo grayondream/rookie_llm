@@ -1,3 +1,4 @@
+import importlib.util
 import struct
 import sys
 import tempfile
@@ -95,6 +96,22 @@ class WeightWriterTest(unittest.TestCase):
                 parsed[1][2], np.array([5.0, 6.0], dtype=np.float32)
             )
             self.assertEqual(offset, len(data))
+
+
+class TorchTensorTest(unittest.TestCase):
+    @unittest.skipUnless(importlib.util.find_spec("torch"), "torch not installed")
+    def test_loads_python_tensor_pickle(self):
+        import torch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tensor.pth"
+            expected = np.arange(6, dtype=np.float32).reshape(2, 3)
+            torch.save(torch.from_numpy(expected), path)
+
+            actual = export_smp_unet.load_torch_tensor(path)
+
+            self.assertEqual(actual.dtype, np.dtype("<f4"))
+            np.testing.assert_array_equal(actual, expected)
 
 
 if __name__ == "__main__":
