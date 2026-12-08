@@ -98,7 +98,9 @@ def load_torch_tensor(path: Path) -> np.ndarray:
         import torch
     except ImportError as exc:
         raise RuntimeError(
-            "torch is not installed; install PyTorch to export input/output tensors"
+            "torch is not installed; install "
+            "tools/convert/requirements-reference.txt to export input/output tensors, "
+            "or pass --skip-io"
         ) from exc
 
     tensor = torch.load(path, map_location="cpu", weights_only=True)
@@ -160,11 +162,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 source = model_dir / source_name
                 if not source.exists():
                     continue
-                try:
-                    array = load_torch_tensor(source)
-                except RuntimeError as exc:
-                    print(f"warning: {exc}", file=sys.stderr)
-                    break
+                array = load_torch_tensor(source)
                 destination = model_dir / dest_name
                 write_weight_file(destination, [(tensor_name, array)])
                 io_outputs.append(destination)

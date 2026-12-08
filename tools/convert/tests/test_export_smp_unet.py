@@ -1,9 +1,11 @@
 import importlib.util
+import json
 import struct
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 
@@ -96,6 +98,29 @@ class WeightWriterTest(unittest.TestCase):
                 parsed[1][2], np.array([5.0, 6.0], dtype=np.float32)
             )
             self.assertEqual(offset, len(data))
+
+
+class ReferenceExportTest(unittest.TestCase):
+    def test_missing_torch_reference_export_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            model_dir = Path(tmp)
+            (model_dir / "config.json").write_text(
+                json.dumps(EXPECTED_CONFIG), encoding="utf-8"
+            )
+            (model_dir / "input-tensor.pth").write_bytes(b"")
+            (model_dir / "output-tensor.pth").write_bytes(b"")
+            with mock.patch.object(
+                export_smp_unet,
+                "iter_model_tensors",
+                return_value=[("w", np.zeros((1,), dtype=np.float32))],
+            ), mock.patch.object(
+                export_smp_unet,
+                "load_torch_tensor",
+                side_effect=RuntimeError("torch missing"),
+            ):
+                code = export_smp_unet.main(["--model-dir", str(model_dir)])
+
+            self.assertEqual(code, 1)
 
 
 class TorchTensorTest(unittest.TestCase):
