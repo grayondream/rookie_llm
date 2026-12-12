@@ -19,6 +19,41 @@ if has_config("with_libtorch") then
     add_requires("libtorch")
 end
 
+option("with_opencv")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build rookie_app with OpenCV image I/O")
+option_end()
+
+if has_config("with_opencv") then
+    add_requires("opencv 4.14.0", {configs = {
+        shared = false,
+        bundled = true,
+        eigen = false,
+        ffmpeg = false,
+        gstreamer = false,
+        gtk = false,
+        ipp = false,
+        halide = false,
+        vulkan = false,
+        jasper = false,
+        openjpeg = false,
+        jpeg = true,
+        webp = false,
+        openexr = false,
+        opengl = false,
+        png = true,
+        tbb = false,
+        openmp = false,
+        tiff = false,
+        itt = false,
+        protobuf = false,
+        quirc = false,
+        obsensor = false,
+        cuda = false,
+    }})
+end
+
 target("rookie_core")
     set_kind("static")
     add_includedirs("src", {public = true})
@@ -36,3 +71,11 @@ target("rookie_tests")
         add_packages("libtorch")
         add_defines("ROOKIE_WITH_LIBTORCH=1")
     end
+
+if has_config("with_opencv") then
+    target("rookie_app")
+        set_kind("binary")
+        add_deps("rookie_core")
+        add_packages("opencv")
+        add_files("src/app/**.cpp")
+end

@@ -5,6 +5,7 @@ progress.md
 todo.md
 .xmake/
 res/models/
+res/imgs/
 __pycache__/
 *.pyc
 .venv/

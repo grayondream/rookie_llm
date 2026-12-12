@@ -6,5 +6,21 @@
         "ignore_patterns": [
             ".gitattributes"
         ]
+    },
+    {
+        "repo_id": "mertakin/FaceOcc",
+        "revision": "03f229dc75fa14ae480cca9810f983912c2730ad",
+        "local_dir": "models/faceocc",
+        "allow_patterns": [
+            "config.json",
+            "model.safetensors",
+            "README.md",
+            "LICENSE",
+            "NOTICE.md",
+            "CITATION.cff"
+        ],
+        "ignore_patterns": [
+            ".gitattributes"
+        ]
     }
 ]
