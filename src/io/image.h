@@ -24,4 +24,10 @@ struct ImageNormalization {
 [[nodiscard]] common::Result<std::vector<std::uint8_t>> logits_to_mask(
     const tensor::Tensor& logits, float threshold = 0.5F);
 
+[[nodiscard]] common::Result<std::vector<std::uint8_t>> logits_to_binary_mask(
+    const tensor::Tensor& logits, int foreground_class = 1, float threshold = 0.5F);
+
+[[nodiscard]] common::Result<std::vector<std::uint8_t>> logits_to_class_mask(
+    const tensor::Tensor& logits, int target_class, float threshold = 0.5F);
+
 }

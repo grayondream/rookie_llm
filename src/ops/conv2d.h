@@ -13,6 +13,7 @@ struct Conv2dParams {
     std::int64_t stride_w{1};
     std::int64_t pad_h{0};
     std::int64_t pad_w{0};
+    std::int64_t groups{1};
 };
 
 [[nodiscard]] common::Result<tensor::Tensor> conv2d(const tensor::Tensor& input,

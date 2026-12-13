@@ -4,6 +4,7 @@ Install the Python dependencies:
 
 ```bash
 python3 -m pip install -r tools/convert/requirements.txt
+python3 -m pip install -r tools/convert/requirements-reference.txt
 ```
 
 Download the models listed in `res/model.json`:
@@ -12,30 +13,65 @@ Download the models listed in `res/model.json`:
 python3 scripts/python/download_models.py
 ```
 
+## UPerNet ConvNeXt-Base car model
+
+This is the default `rookie_app` model. It is an ADE20K semantic
+segmenter; the app keeps class `20 = car`. Input is stretched to
+`512x512`, normalized with ImageNet mean/std, and the output mask is
+resized back to the source image.
+
+```bash
+python3 tools/convert/export_upernet.py --export-reference
+xmake run rookie_app --input res/imgs/su7ultra.png
+```
+
+The converter writes `res/models/upernet-convnext-base/model.rkweight`
+and 64x64 reference tensors. The model has 122M parameters and 374
+tensors; scalar CPU inference at 512x512 is slow (about 10 minutes in a
+Release build on the current machine). Use `--width 128 --height 128`
+for a quick smoke test.
+
+## Carvana car model
+
+The Qualcomm model card points at `milesial/Pytorch-UNet` and does not
+distribute the checkpoint itself. Download the upstream Carvana checkpoint
+referenced by Qualcomm, then convert it:
+
+```bash
+python3 tools/convert/export_carvana_unet.py --download --export-reference
+xmake run rookie_app --model-type carvana --input res/imgs/su7ultra.png
+```
+
+It uses RGB `[0,1]` input and outputs two logits; the app keeps class 1
+(foreground/car). The default input is `288x160` for scalar CPU speed.
+The checkpoint was trained on Carvana product images, so in-the-wild
+race-track photos can produce background false positives.
+
 ## SMP test model
 
 `unet-tu-resnet18` is the SMP numerical test model. It is useful for
 checking the inference implementation, but its output is not a meaningful
-face segmentation. The CLI uses FaceOcc by default; select the test model
-explicitly when needed.
+segmentation. Select it explicitly when needed:
 
 ```bash
 python3 tools/convert/export_smp_unet.py
 xmake run rookie_app \
-  --input res/imgs/wallhaven-3q6m6y.png \
+  --model-type faceocc \
   --model res/models/unet-tu-resnet18/model.rkweight \
-  --normalization none
+  --normalization none \
+  --input res/imgs/wallhaven-3q6m6y.png
 ```
 
 ## FaceOcc face model
 
 FaceOcc is a trained U-Net/ResNet18 visible-face segmenter. The encoder
 uses ImageNet normalization, and the best results come from a face-sized
-crop. It is the default model and normalization.
+crop.
 
 ```bash
 python3 tools/convert/export_faceocc.py
 xmake run rookie_app \
+  --model-type faceocc \
   --input res/imgs/wallhaven-3q6m6y.png \
   --crop 1100,450,650,650 \
   --width 256 \

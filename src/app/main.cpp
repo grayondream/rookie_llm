@@ -22,14 +22,28 @@
 
 namespace {
 
-constexpr const char* kDefaultModelPath = "res/models/faceocc/model.rkweight";
-constexpr int kDefaultWidth = 512;
-constexpr int kDefaultHeight = 288;
+constexpr const char* kDefaultUPerNetModel =
+    "res/models/upernet-convnext-base/model.rkweight";
+constexpr const char* kDefaultCarvanaModel = "res/models/carvana/model.rkweight";
+constexpr const char* kDefaultFaceOccModel = "res/models/faceocc/model.rkweight";
+constexpr int kDefaultUPerNetWidth = 512;
+constexpr int kDefaultUPerNetHeight = 512;
+constexpr int kDefaultCarvanaWidth = 288;
+constexpr int kDefaultCarvanaHeight = 160;
+constexpr int kDefaultFaceOccWidth = 512;
+constexpr int kDefaultFaceOccHeight = 288;
 constexpr float kDefaultThreshold = 0.5F;
+constexpr int kUPerNetCarClass = 20;
 
 enum class Normalization {
     None,
     ImageNet,
+};
+
+enum class ModelType {
+    UPerNet,
+    Carvana,
+    FaceOcc,
 };
 
 struct Crop {
@@ -41,12 +55,13 @@ struct Crop {
 
 struct Options {
     std::filesystem::path input;
-    std::filesystem::path model{kDefaultModelPath};
+    std::filesystem::path model;
     std::filesystem::path output_prefix;
     std::optional<Crop> crop;
-    Normalization normalization{Normalization::ImageNet};
-    int width{kDefaultWidth};
-    int height{kDefaultHeight};
+    std::optional<Normalization> normalization;
+    ModelType model_type{ModelType::UPerNet};
+    int width{0};
+    int height{0};
     float threshold{kDefaultThreshold};
 };
 
@@ -61,20 +76,23 @@ void print_usage(std::ostream& stream) {
               "\n"
               "Options:\n"
               "  --input <path>          Input image path (required)\n"
+              "  --model-type <type>     upernet, carvana, or faceocc (default: upernet)\n"
               "  --model <path>          RKIW model path (default: "
-           << kDefaultModelPath
+           << kDefaultUPerNetModel
            << ")\n"
               "  --output-prefix <path>  Prefix for output files (default: input path "
               "without extension)\n"
-              "  --crop <x,y,w,h>        Crop before letterboxing (default: full image)\n"
-              "  --normalization <mode>  none or imagenet (default: imagenet)\n"
+              "  --crop <x,y,w,h>        Crop before preprocessing (optional)\n"
+              "  --normalization <mode>  none or imagenet (default: upernet/faceocc="
+              "imagenet, carvana=none)\n"
               "  --width <int>           Model input width, multiple of 32 (default: "
-           << kDefaultWidth
+           << kDefaultUPerNetWidth
            << ")\n"
               "  --height <int>          Model input height, multiple of 32 (default: "
-           << kDefaultHeight
+           << kDefaultUPerNetHeight
            << ")\n"
-              "  --threshold <float>     Mask threshold in [0, 1] (default: "
+              "  --threshold <float>     Mask threshold in [0,1]; UPerNet uses class-20 "
+              "probability (default: "
            << kDefaultThreshold
            << ")\n"
               "  -h, --help              Show this help\n";
@@ -160,6 +178,21 @@ ParseResult parse_options(int argc, char** argv) {
                 return result;
             }
             options.input = *value;
+        } else if (argument == "--model-type") {
+            auto value = next_value(argument);
+            if (!value) {
+                return result;
+            }
+            if (*value == "upernet") {
+                options.model_type = ModelType::UPerNet;
+            } else if (*value == "carvana") {
+                options.model_type = ModelType::Carvana;
+            } else if (*value == "faceocc") {
+                options.model_type = ModelType::FaceOcc;
+            } else {
+                result.error = "--model-type must be upernet, carvana, or faceocc";
+                return result;
+            }
         } else if (argument == "--model") {
             auto value = next_value(argument);
             if (!value) {
@@ -224,6 +257,50 @@ ParseResult parse_options(int argc, char** argv) {
         result.error = "--input is required";
         return result;
     }
+    if (options.model.empty()) {
+        switch (options.model_type) {
+            case ModelType::UPerNet:
+                options.model = kDefaultUPerNetModel;
+                break;
+            case ModelType::Carvana:
+                options.model = kDefaultCarvanaModel;
+                break;
+            case ModelType::FaceOcc:
+                options.model = kDefaultFaceOccModel;
+                break;
+        }
+    }
+    if (!options.normalization) {
+        options.normalization = options.model_type == ModelType::Carvana
+                                    ? Normalization::None
+                                    : Normalization::ImageNet;
+    }
+    if (options.width == 0) {
+        switch (options.model_type) {
+            case ModelType::UPerNet:
+                options.width = kDefaultUPerNetWidth;
+                break;
+            case ModelType::Carvana:
+                options.width = kDefaultCarvanaWidth;
+                break;
+            case ModelType::FaceOcc:
+                options.width = kDefaultFaceOccWidth;
+                break;
+        }
+    }
+    if (options.height == 0) {
+        switch (options.model_type) {
+            case ModelType::UPerNet:
+                options.height = kDefaultUPerNetHeight;
+                break;
+            case ModelType::Carvana:
+                options.height = kDefaultCarvanaHeight;
+                break;
+            case ModelType::FaceOcc:
+                options.height = kDefaultFaceOccHeight;
+                break;
+        }
+    }
     if (options.width <= 0 || options.width % 32 != 0) {
         result.error = "--width must be a positive multiple of 32";
         return result;
@@ -239,6 +316,18 @@ ParseResult parse_options(int argc, char** argv) {
 
     result.options = std::move(options);
     return result;
+}
+
+std::string_view model_type_name(ModelType type) {
+    switch (type) {
+        case ModelType::UPerNet:
+            return "UPerNet";
+        case ModelType::Carvana:
+            return "Carvana";
+        case ModelType::FaceOcc:
+            return "FaceOcc";
+    }
+    return "Unknown";
 }
 
 std::filesystem::path mask_path_for(const std::filesystem::path& prefix) {
@@ -315,9 +404,27 @@ int run(const Options& options) {
     }
 
     std::cout << "loading model: " << options.model << '\n';
-    auto loaded = rookie::io::load_resnet18_unet(options.model.string());
-    if (!loaded.ok()) {
-        throw std::runtime_error("failed to load model: " + loaded.status().message);
+    std::optional<rookie::models::UPerNet> upernet_model;
+    std::optional<rookie::models::CarvanaUnet> carvana_model;
+    std::optional<rookie::models::Resnet18Unet> faceocc_model;
+    if (options.model_type == ModelType::UPerNet) {
+        auto loaded = rookie::io::load_upernet(options.model.string());
+        if (!loaded.ok()) {
+            throw std::runtime_error("failed to load model: " + loaded.status().message);
+        }
+        upernet_model.emplace(std::move(loaded.value()));
+    } else if (options.model_type == ModelType::Carvana) {
+        auto loaded = rookie::io::load_carvana_unet(options.model.string());
+        if (!loaded.ok()) {
+            throw std::runtime_error("failed to load model: " + loaded.status().message);
+        }
+        carvana_model.emplace(std::move(loaded.value()));
+    } else {
+        auto loaded = rookie::io::load_resnet18_unet(options.model.string());
+        if (!loaded.ok()) {
+            throw std::runtime_error("failed to load model: " + loaded.status().message);
+        }
+        faceocc_model.emplace(std::move(loaded.value()));
     }
 
     const cv::Mat rgb = load_rgb(options.input);
@@ -331,10 +438,25 @@ int run(const Options& options) {
         crop_rect = cv::Rect{crop.x, crop.y, crop.width, crop.height};
         source = rgb(crop_rect);
     }
-    const Letterboxed letterboxed = letterbox(source, options.width, options.height);
+    Letterboxed letterboxed;
+    if (options.model_type == ModelType::UPerNet) {
+        const double scale = std::min(static_cast<double>(options.width) / source.cols,
+                                      static_cast<double>(options.height) / source.rows);
+        const int interpolation = scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR;
+        cv::Mat stretched;
+        cv::resize(source, stretched, cv::Size(options.width, options.height), 0.0, 0.0,
+                   interpolation);
+        if (!stretched.isContinuous()) {
+            stretched = stretched.clone();
+        }
+        letterboxed = Letterboxed{std::move(stretched), 0, 0, options.width,
+                                  options.height};
+    } else {
+        letterboxed = letterbox(source, options.width, options.height);
+    }
 
     rookie::io::ImageNormalization normalization;
-    if (options.normalization == Normalization::ImageNet) {
+    if (options.normalization.value() == Normalization::ImageNet) {
         normalization.mean = {0.485F, 0.456F, 0.406F};
         normalization.std = {0.229F, 0.224F, 0.225F};
     }
@@ -348,27 +470,58 @@ int run(const Options& options) {
                                  input_tensor.status().message);
     }
 
-    std::cout << "running UNet on " << options.width << 'x' << options.height
-              << " (content " << letterboxed.content_width << 'x'
-              << letterboxed.content_height << " at " << letterboxed.left << ','
-              << letterboxed.top << ")\n";
-    auto forward = loaded.value().forward(input_tensor.value());
+    std::cout << "running " << model_type_name(options.model_type) << " on "
+              << options.width << 'x' << options.height << " (content "
+              << letterboxed.content_width << 'x' << letterboxed.content_height << " at "
+              << letterboxed.left << ',' << letterboxed.top << ")\n";
+    rookie::common::Result<rookie::tensor::Tensor> forward =
+        rookie::common::Status::error(rookie::common::StatusCode::Internal, "no model");
+    if (options.model_type == ModelType::UPerNet) {
+        forward = upernet_model->forward(input_tensor.value());
+    } else if (options.model_type == ModelType::Carvana) {
+        forward = carvana_model->forward(input_tensor.value());
+    } else {
+        forward = faceocc_model->forward(input_tensor.value());
+    }
     if (!forward.ok()) {
-        throw std::runtime_error("UNet forward failed: " + forward.status().message);
+        throw std::runtime_error("model forward failed: " + forward.status().message);
     }
 
     const rookie::tensor::Tensor& logits = forward.value();
-    const rookie::tensor::Shape expected_shape{1, 1, options.height, options.width};
+    const int output_channels = options.model_type == ModelType::UPerNet
+                                    ? 150
+                                    : (options.model_type == ModelType::Carvana ? 2 : 1);
+    const rookie::tensor::Shape expected_shape{1, output_channels, options.height,
+                                               options.width};
     if (logits.shape() != expected_shape) {
-        throw std::runtime_error("unexpected UNet output shape");
+        throw std::runtime_error("unexpected model output shape");
     }
 
-    auto mask = rookie::io::logits_to_mask(logits, options.threshold);
-    if (!mask.ok()) {
-        throw std::runtime_error("failed to postprocess logits: " + mask.status().message);
+    std::optional<std::vector<std::uint8_t>> mask_values;
+    if (options.model_type == ModelType::UPerNet) {
+        auto mask = rookie::io::logits_to_class_mask(logits, kUPerNetCarClass,
+                                                     options.threshold);
+        if (!mask.ok()) {
+            throw std::runtime_error("failed to postprocess logits: " +
+                                     mask.status().message);
+        }
+        mask_values.emplace(std::move(mask.value()));
+    } else if (options.model_type == ModelType::Carvana) {
+        auto mask = rookie::io::logits_to_binary_mask(logits, 1, options.threshold);
+        if (!mask.ok()) {
+            throw std::runtime_error("failed to postprocess logits: " +
+                                     mask.status().message);
+        }
+        mask_values.emplace(std::move(mask.value()));
+    } else {
+        auto mask = rookie::io::logits_to_mask(logits, options.threshold);
+        if (!mask.ok()) {
+            throw std::runtime_error("failed to postprocess logits: " +
+                                     mask.status().message);
+        }
+        mask_values.emplace(std::move(mask.value()));
     }
-    auto& mask_values = mask.value();
-    cv::Mat target_mask(options.height, options.width, CV_8UC1, mask_values.data());
+    cv::Mat target_mask(options.height, options.width, CV_8UC1, mask_values->data());
 
     const cv::Rect content{letterboxed.left, letterboxed.top, letterboxed.content_width,
                            letterboxed.content_height};

@@ -52,6 +52,11 @@ Status validate_inputs(const Tensor& input, const Tensor& weight, const Tensor& 
                                  std::to_string(params.pad_h) + ", " +
                                  std::to_string(params.pad_w) + "]");
     }
+    if (params.groups <= 0) {
+        return Status::error(StatusCode::InvalidArgument,
+                             "conv2d: groups must be positive, got " +
+                                 std::to_string(params.groups));
+    }
     if (input.dim(1) <= 0 || input.dim(2) <= 0 || input.dim(3) <= 0) {
         return Status::error(StatusCode::InvalidArgument,
                              "conv2d: input must have positive C/H/W, got " +
@@ -63,9 +68,22 @@ Status validate_inputs(const Tensor& input, const Tensor& weight, const Tensor& 
                              "conv2d: weight must have positive O/C/KH/KW, got " +
                                  weight.shape().to_string());
     }
-    if (input.dim(1) != weight.dim(1)) {
+    if (weight.dim(0) % params.groups != 0) {
+        return Status::error(StatusCode::ShapeMismatch,
+                             "conv2d: output channels " + std::to_string(weight.dim(0)) +
+                                 " must be divisible by groups " +
+                                 std::to_string(params.groups));
+    }
+    if (input.dim(1) % params.groups != 0) {
         return Status::error(StatusCode::ShapeMismatch,
                              "conv2d: input channels " + std::to_string(input.dim(1)) +
+                                 " must be divisible by groups " +
+                                 std::to_string(params.groups));
+    }
+    if (input.dim(1) / params.groups != weight.dim(1)) {
+        return Status::error(StatusCode::ShapeMismatch,
+                             "conv2d: input channels per group " +
+                                 std::to_string(input.dim(1) / params.groups) +
                                  " do not match weight channels " +
                                  std::to_string(weight.dim(1)));
     }
@@ -108,6 +126,9 @@ void conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias, 
     const std::size_t in_h = static_cast<std::size_t>(input.dim(2));
     const std::size_t in_w = static_cast<std::size_t>(input.dim(3));
     const std::size_t out_channels = static_cast<std::size_t>(weight.dim(0));
+    const std::size_t groups = static_cast<std::size_t>(params.groups);
+    const std::size_t in_channels_per_group = in_channels / groups;
+    const std::size_t out_channels_per_group = out_channels / groups;
     const std::size_t kernel_h = static_cast<std::size_t>(weight.dim(2));
     const std::size_t kernel_w = static_cast<std::size_t>(weight.dim(3));
     const std::size_t out_h = static_cast<std::size_t>(out.dim(2));
@@ -119,6 +140,8 @@ void conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias, 
 
     for (std::size_t n = 0; n < batch; ++n) {
         for (std::size_t oc = 0; oc < out_channels; ++oc) {
+            const std::size_t group = oc / out_channels_per_group;
+            const std::size_t input_channel_base = group * in_channels_per_group;
             const float base = bias_data == nullptr ? 0.0F : bias_data[oc];
             for (std::size_t oh = 0; oh < out_h; ++oh) {
                 const std::int64_t start_h =
@@ -127,7 +150,9 @@ void conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias, 
                     const std::int64_t start_w =
                         static_cast<std::int64_t>(ow) * params.stride_w - params.pad_w;
                     float sum = base;
-                    for (std::size_t ic = 0; ic < in_channels; ++ic) {
+                    for (std::size_t local_ic = 0; local_ic < in_channels_per_group;
+                         ++local_ic) {
+                        const std::size_t ic = input_channel_base + local_ic;
                         for (std::size_t kh = 0; kh < kernel_h; ++kh) {
                             const std::int64_t ih = start_h + static_cast<std::int64_t>(kh);
                             if (ih < 0 || ih >= static_cast<std::int64_t>(in_h)) {
@@ -144,7 +169,9 @@ void conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias, 
                                         in_w +
                                     static_cast<std::size_t>(iw);
                                 const std::size_t weight_index =
-                                    ((oc * in_channels + ic) * kernel_h + kh) * kernel_w + kw;
+                                    ((oc * in_channels_per_group + local_ic) * kernel_h + kh) *
+                                        kernel_w +
+                                    kw;
                                 sum += input_data[input_index] * weight_data[weight_index];
                             }
                         }

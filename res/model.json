@@ -22,5 +22,19 @@
         "ignore_patterns": [
             ".gitattributes"
         ]
+    },
+    {
+        "repo_id": "openmmlab/upernet-convnext-base",
+        "revision": "13a9c410ff779f25236a8d24802d2742e4694e9c",
+        "local_dir": "models/upernet-convnext-base",
+        "allow_patterns": [
+            "config.json",
+            "preprocessor_config.json",
+            "model.safetensors",
+            "README.md"
+        ],
+        "ignore_patterns": [
+            ".gitattributes"
+        ]
     }
 ]

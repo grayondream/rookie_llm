@@ -79,6 +79,65 @@ TEST(Conv2dTest, AcceptsEmptyBias) {
     EXPECT_FLOAT_EQ(result.value()(0, 0, 1, 1), 28.0F);
 }
 
+TEST(Conv2dTest, ComputesSeparateGroups) {
+    const Tensor input{Shape{1, 2, 1, 2}, std::vector<float>{1, 2, 3, 4}};
+    const Tensor weight{Shape{2, 1, 1, 1}, std::vector<float>{2, 3}};
+    const Tensor bias{Shape{2}, std::vector<float>{0.5F, -0.5F}};
+    const Conv2dParams params{.stride_h = 1, .stride_w = 1, .pad_h = 0, .pad_w = 0,
+                              .groups = 2};
+
+    const auto result = conv2d(input, weight, bias, params);
+
+    ASSERT_TRUE(result.ok()) << result.status().message;
+    EXPECT_EQ(result.value().shape(), (Shape{1, 2, 1, 2}));
+    EXPECT_FLOAT_EQ(result.value()(0, 0, 0, 0), 2.5F);
+    EXPECT_FLOAT_EQ(result.value()(0, 0, 0, 1), 4.5F);
+    EXPECT_FLOAT_EQ(result.value()(0, 1, 0, 0), 8.5F);
+    EXPECT_FLOAT_EQ(result.value()(0, 1, 0, 1), 11.5F);
+}
+
+TEST(Conv2dTest, SupportsDepthwiseConvolution) {
+    const Tensor input{Shape{1, 2, 2, 2},
+                       std::vector<float>{1, 2, 3, 4, 5, 6, 7, 8}};
+    const Tensor weight{Shape{2, 1, 2, 2}, std::vector<float>{1, 1, 1, 1, 1, 1, 1, 1}};
+    const Tensor bias{Shape{0}};
+    const Conv2dParams params{.stride_h = 1, .stride_w = 1, .pad_h = 1, .pad_w = 1,
+                              .groups = 2};
+
+    const auto result = conv2d(input, weight, bias, params);
+
+    ASSERT_TRUE(result.ok()) << result.status().message;
+    EXPECT_EQ(result.value().shape(), (Shape{1, 2, 3, 3}));
+    EXPECT_FLOAT_EQ(result.value()(0, 0, 1, 1), 10.0F);
+    EXPECT_FLOAT_EQ(result.value()(0, 1, 1, 1), 26.0F);
+}
+
+TEST(Conv2dTest, RejectsGroupedInputChannelMismatch) {
+    const Tensor input{Shape{1, 2, 2, 2}};
+    const Tensor weight{Shape{2, 2, 1, 1}};
+    const Tensor bias{Shape{2}};
+    const Conv2dParams params{.groups = 2};
+
+    const auto result = conv2d(input, weight, bias, params);
+
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code, StatusCode::ShapeMismatch);
+    EXPECT_NE(result.status().message.find("channel"), std::string::npos);
+}
+
+TEST(Conv2dTest, RejectsNonPositiveGroups) {
+    const Tensor input{Shape{1, 2, 2, 2}};
+    const Tensor weight{Shape{2, 1, 1, 1}};
+    const Tensor bias{Shape{2}};
+    const Conv2dParams params{.groups = 0};
+
+    const auto result = conv2d(input, weight, bias, params);
+
+    ASSERT_FALSE(result.ok());
+    EXPECT_EQ(result.status().code, StatusCode::InvalidArgument);
+    EXPECT_NE(result.status().message.find("groups"), std::string::npos);
+}
+
 TEST(Conv2dTest, RejectsNonFourDimensionalInput) {
     const Tensor input{Shape{1, 3, 3}};
     const Tensor weight{Shape{1, 1, 2, 2}};

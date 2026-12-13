@@ -109,4 +109,101 @@ common::Result<std::vector<std::uint8_t>> logits_to_mask(
     return mask;
 }
 
+common::Result<std::vector<std::uint8_t>> logits_to_binary_mask(
+    const tensor::Tensor& logits, int foreground_class, float threshold) {
+    if (logits.rank() != 4 || logits.dim(0) != 1 || logits.dim(1) != 2) {
+        return common::Status::error(common::StatusCode::ShapeMismatch,
+                                     "logits must have shape [1, 2, H, W]");
+    }
+    if (logits.dim(2) <= 0 || logits.dim(3) <= 0) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "logits height and width must be positive");
+    }
+    if (foreground_class != 0 && foreground_class != 1) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "foreground class must be 0 or 1");
+    }
+    if (!std::isfinite(threshold) || threshold < 0.0F || threshold > 1.0F) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "mask threshold must be in [0, 1]");
+    }
+
+    const int background_class = 1 - foreground_class;
+    const std::size_t height = static_cast<std::size_t>(logits.dim(2));
+    const std::size_t width = static_cast<std::size_t>(logits.dim(3));
+    const std::size_t pixel_count = height * width;
+    const float* foreground = logits.data_ptr() +
+                              static_cast<std::size_t>(foreground_class) * pixel_count;
+    const float* background = logits.data_ptr() +
+                              static_cast<std::size_t>(background_class) * pixel_count;
+    std::vector<std::uint8_t> mask(pixel_count);
+    for (std::size_t index = 0; index < pixel_count; ++index) {
+        const float foreground_logit = foreground[index];
+        const float background_logit = background[index];
+        if (!std::isfinite(foreground_logit) || !std::isfinite(background_logit)) {
+            return common::Status::error(common::StatusCode::InvalidArgument,
+                                         "logits contain a non-finite value");
+        }
+        mask[index] =
+            sigmoid(foreground_logit - background_logit) >= threshold ? 255 : 0;
+    }
+    return mask;
+}
+
+common::Result<std::vector<std::uint8_t>> logits_to_class_mask(
+    const tensor::Tensor& logits, int target_class, float threshold) {
+    if (logits.rank() != 4 || logits.dim(0) != 1 || logits.dim(1) <= 0) {
+        return common::Status::error(common::StatusCode::ShapeMismatch,
+                                     "class logits must have shape [1, C, H, W]");
+    }
+    if (logits.dim(2) <= 0 || logits.dim(3) <= 0) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "logits height and width must be positive");
+    }
+    if (target_class < 0 || target_class >= logits.dim(1)) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "target class is outside the logits channel range");
+    }
+    if (!std::isfinite(threshold) || threshold < 0.0F || threshold > 1.0F) {
+        return common::Status::error(common::StatusCode::InvalidArgument,
+                                     "mask threshold must be in [0, 1]");
+    }
+
+    const std::size_t channels = static_cast<std::size_t>(logits.dim(1));
+    const std::size_t height = static_cast<std::size_t>(logits.dim(2));
+    const std::size_t width = static_cast<std::size_t>(logits.dim(3));
+    const std::size_t pixel_count = height * width;
+    const std::size_t target = static_cast<std::size_t>(target_class);
+    const float* data = logits.data_ptr();
+    std::vector<std::uint8_t> mask(pixel_count);
+    for (std::size_t pixel = 0; pixel < pixel_count; ++pixel) {
+        float maximum = data[pixel];
+        if (!std::isfinite(maximum)) {
+            return common::Status::error(common::StatusCode::InvalidArgument,
+                                         "logits contain a non-finite value");
+        }
+        for (std::size_t channel = 1; channel < channels; ++channel) {
+            const float value = data[channel * pixel_count + pixel];
+            if (!std::isfinite(value)) {
+                return common::Status::error(common::StatusCode::InvalidArgument,
+                                             "logits contain a non-finite value");
+            }
+            if (value > maximum) {
+                maximum = value;
+            }
+        }
+        double sum = 0.0;
+        for (std::size_t channel = 0; channel < channels; ++channel) {
+            sum += std::exp(static_cast<double>(data[channel * pixel_count + pixel] -
+                                                maximum));
+        }
+        const double target_probability =
+            std::exp(static_cast<double>(data[target * pixel_count + pixel] - maximum)) /
+            sum;
+        mask[pixel] =
+            static_cast<float>(target_probability) >= threshold ? 255 : 0;
+    }
+    return mask;
+}
+
 }
