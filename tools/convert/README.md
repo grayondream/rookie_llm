@@ -31,6 +31,10 @@ tensors; scalar CPU inference at 512x512 is slow (about 10 minutes in a
 Release build on the current machine). Use `--width 128 --height 128`
 for a quick smoke test.
 
+By default `rookie_app` writes outputs to `res/result/<input-stem>_mask.png`
+and `res/result/<input-stem>_overlay.png`. Pass `--output-prefix <path>` to
+override the destination.
+
 ## Carvana car model
 
 The Qualcomm model card points at `milesial/Pytorch-UNet` and does not

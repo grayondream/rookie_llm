@@ -22,6 +22,7 @@
 
 namespace {
 
+constexpr const char* kDefaultOutputDirectory = "res/result";
 constexpr const char* kDefaultUPerNetModel =
     "res/models/upernet-convnext-base/model.rkweight";
 constexpr const char* kDefaultCarvanaModel = "res/models/carvana/model.rkweight";
@@ -80,8 +81,8 @@ void print_usage(std::ostream& stream) {
               "  --model <path>          RKIW model path (default: "
            << kDefaultUPerNetModel
            << ")\n"
-              "  --output-prefix <path>  Prefix for output files (default: input path "
-              "without extension)\n"
+              "  --output-prefix <path>  Prefix for output files (default: "
+              "res/result/<input-stem>)\n"
               "  --crop <x,y,w,h>        Crop before preprocessing (optional)\n"
               "  --normalization <mode>  none or imagenet (default: upernet/faceocc="
               "imagenet, carvana=none)\n"
@@ -538,8 +539,7 @@ int run(const Options& options) {
 
     std::filesystem::path prefix = options.output_prefix;
     if (prefix.empty()) {
-        prefix = options.input;
-        prefix.replace_extension();
+        prefix = std::filesystem::path(kDefaultOutputDirectory) / options.input.stem();
     }
     const std::filesystem::path mask_path = mask_path_for(prefix);
     const std::filesystem::path overlay_path = overlay_path_for(prefix);
