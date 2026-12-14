@@ -31,6 +31,21 @@ option("with_opencv")
     set_description("Build rookie_app with OpenCV image I/O")
 option_end()
 
+option("with_ui")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Build rookie_ui node graph editor with Dear ImGui and SDL2")
+option_end()
+
+if has_config("with_ui") and has_config("with_opencv") then
+    add_requires("imgui v1.92.9", {configs = {
+        sdl2 = true,
+        sdl2_renderer = true,
+        no_demo_windows = true,
+    }})
+    add_requires("libsdl2 >=2.0.17")
+end
+
 if has_config("with_opencv") then
     add_requires("opencv 4.14.0", {configs = {
         shared = false,
@@ -65,15 +80,20 @@ target("rookie_core")
     add_includedirs("src", {public = true})
     add_packages("spdlog")
     add_files("src/**.cpp")
-    remove_files("src/app/**.cpp")
+    remove_files("src/app/**.cpp", "src/ui/**.cpp")
     if has_config("cpu_simd") and is_arch("x86_64") then
         add_defines("ROOKIE_WITH_CPU_SIMD=1")
         add_files("src/ops/simd/**.cpp", {force = {cxflags = {"-mavx2", "-mfma"}}})
     end
 
+target("rookie_ui_logic")
+    set_kind("static")
+    add_includedirs("src", {public = true})
+    add_files("src/ui/*.cpp")
+
 target("rookie_tests")
     set_kind("binary")
-    add_deps("rookie_core")
+    add_deps("rookie_core", "rookie_ui_logic")
     add_includedirs("tests", {public = true})
     add_packages("gtest")
     add_files("tests/**.cpp")
@@ -91,4 +111,13 @@ if has_config("with_opencv") then
         add_deps("rookie_core")
         add_packages("opencv")
         add_files("src/app/**.cpp")
+end
+
+if has_config("with_ui") and has_config("with_opencv") then
+    target("rookie_ui")
+        set_kind("binary")
+        add_deps("rookie_ui_logic")
+        add_packages("imgui", "libsdl2", "opencv")
+        add_defines("SDL_MAIN_HANDLED")
+        add_files("src/ui/gui/*.cpp")
 end
