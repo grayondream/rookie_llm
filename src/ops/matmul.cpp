@@ -3,6 +3,11 @@
 #include <cstddef>
 #include <string>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 namespace {
 
@@ -39,6 +44,12 @@ Status validate_operands(const Tensor& lhs, const Tensor& rhs) {
 }
 
 void multiply_into(const Tensor& lhs, const Tensor& rhs, Tensor& out) {
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::matmul_avx2(lhs, rhs, out);
+        return;
+    }
+#endif
     const std::size_t rows = static_cast<std::size_t>(lhs.dim(0));
     const std::size_t inner = static_cast<std::size_t>(lhs.dim(1));
     const std::size_t columns = static_cast<std::size_t>(rhs.dim(1));

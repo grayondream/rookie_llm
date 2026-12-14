@@ -19,6 +19,12 @@ if has_config("with_libtorch") then
     add_requires("libtorch")
 end
 
+option("cpu_simd")
+    set_default(true)
+    set_showmenu(true)
+    set_description("Enable runtime-dispatched CPU SIMD kernels")
+option_end()
+
 option("with_opencv")
     set_default(true)
     set_showmenu(true)
@@ -60,6 +66,10 @@ target("rookie_core")
     add_packages("spdlog")
     add_files("src/**.cpp")
     remove_files("src/app/**.cpp")
+    if has_config("cpu_simd") and is_arch("x86_64") then
+        add_defines("ROOKIE_WITH_CPU_SIMD=1")
+        add_files("src/ops/simd/**.cpp", {force = {cxflags = {"-mavx2", "-mfma"}}})
+    end
 
 target("rookie_tests")
     set_kind("binary")
@@ -67,6 +77,9 @@ target("rookie_tests")
     add_includedirs("tests", {public = true})
     add_packages("gtest")
     add_files("tests/**.cpp")
+    if has_config("cpu_simd") and is_arch("x86_64") then
+        add_defines("ROOKIE_WITH_CPU_SIMD=1")
+    end
     if has_config("with_libtorch") then
         add_packages("libtorch")
         add_defines("ROOKIE_WITH_LIBTORCH=1")

@@ -4,6 +4,11 @@
 #include <cstdint>
 #include <string>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 namespace {
 
@@ -183,6 +188,17 @@ void conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias, 
     }
 }
 
+void run_conv2d_into(const Tensor& input, const Tensor& weight, const Tensor& bias,
+                     Tensor& out, const Conv2dParams& params) {
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available() && params.stride_w == 1) {
+        simd::conv2d_avx2(input, weight, bias, out, params);
+        return;
+    }
+#endif
+    conv2d_into(input, weight, bias, out, params);
+}
+
 }
 
 common::Result<tensor::Tensor> conv2d(const tensor::Tensor& input,
@@ -195,7 +211,7 @@ common::Result<tensor::Tensor> conv2d(const tensor::Tensor& input,
     }
 
     Tensor out{output_shape(input, weight, params)};
-    conv2d_into(input, weight, bias, out, params);
+    run_conv2d_into(input, weight, bias, out, params);
     return out;
 }
 
@@ -224,7 +240,7 @@ common::Status conv2d(const tensor::Tensor& input, const tensor::Tensor& weight,
                                  " is not supported");
     }
 
-    conv2d_into(input, weight, bias, out, params);
+    run_conv2d_into(input, weight, bias, out, params);
     return Status::success();
 }
 

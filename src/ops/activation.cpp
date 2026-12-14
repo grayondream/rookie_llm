@@ -4,6 +4,11 @@
 #include <cstddef>
 #include <string>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 
 common::Result<tensor::Tensor> relu(const tensor::Tensor& input) {
@@ -15,6 +20,12 @@ common::Result<tensor::Tensor> relu(const tensor::Tensor& input) {
     }
 
     tensor::Tensor out{input.shape()};
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::relu_avx2(input, out);
+        return out;
+    }
+#endif
     for (std::size_t index = 0; index < input.numel(); ++index) {
         const float value = input[index];
         out[index] = value > 0.0F ? value : 0.0F;

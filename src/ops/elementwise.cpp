@@ -3,6 +3,11 @@
 #include <cstddef>
 #include <string>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 namespace {
 
@@ -32,6 +37,12 @@ common::Result<tensor::Tensor> add(const tensor::Tensor& lhs, const tensor::Tens
     }
 
     Tensor out{lhs.shape()};
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::add_avx2(lhs, rhs, out);
+        return out;
+    }
+#endif
     for (std::size_t index = 0; index < lhs.numel(); ++index) {
         out[index] = lhs[index] + rhs[index];
     }
@@ -44,6 +55,12 @@ common::Status add_inplace(tensor::Tensor& lhs, const tensor::Tensor& rhs) {
         return validation;
     }
 
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::add_inplace_avx2(lhs, rhs);
+        return Status::success();
+    }
+#endif
     for (std::size_t index = 0; index < lhs.numel(); ++index) {
         lhs[index] += rhs[index];
     }

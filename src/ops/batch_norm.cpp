@@ -6,6 +6,11 @@
 #include <string_view>
 #include <vector>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 namespace {
 
@@ -83,6 +88,13 @@ Status validate_inputs(const Tensor& input, const Tensor& weight, const Tensor& 
 void batch_norm_into(const Tensor& input, const Tensor& weight, const Tensor& bias,
                      const Tensor& running_mean, const Tensor& running_var, Tensor& out,
                      const BatchNormParams& params) {
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::batch_norm_avx2(input, weight, bias, running_mean, running_var, params,
+                              out);
+        return;
+    }
+#endif
     const std::size_t batch = static_cast<std::size_t>(input.dim(0));
     const std::size_t channels = static_cast<std::size_t>(input.dim(1));
     const std::size_t height = static_cast<std::size_t>(input.dim(2));

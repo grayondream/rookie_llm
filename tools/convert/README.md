@@ -27,9 +27,11 @@ xmake run rookie_app --input res/imgs/su7ultra.png
 
 The converter writes `res/models/upernet-convnext-base/model.rkweight`
 and 64x64 reference tensors. The model has 122M parameters and 374
-tensors; scalar CPU inference at 512x512 is slow (about 10 minutes in a
-Release build on the current machine). Use `--width 128 --height 128`
-for a quick smoke test.
+tensors. CPU inference uses runtime-dispatched AVX2+FMA kernels when
+available and falls back to scalar otherwise; set `ROOKIE_DISABLE_AVX2=1`
+to force the scalar path. A 512x512 Release run takes about a minute on
+the current machine, while the scalar fallback takes about 10 minutes.
+Use `--width 128 --height 128` for a quick smoke test.
 
 By default `rookie_app` writes outputs to `res/result/<input-stem>_mask.png`
 and `res/result/<input-stem>_overlay.png`. Pass `--output-prefix <path>` to

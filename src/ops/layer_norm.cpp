@@ -4,6 +4,11 @@
 #include <cstddef>
 #include <string>
 
+#include "ops/cpu_features.h"
+#if defined(ROOKIE_WITH_CPU_SIMD)
+#include "ops/simd/avx2_ops.h"
+#endif
+
 namespace rookie::ops {
 namespace {
 
@@ -70,6 +75,12 @@ common::Result<tensor::Tensor> layer_norm(const tensor::Tensor& input,
     const float* bias_data = bias.data_ptr();
 
     Tensor out{input.shape()};
+#if defined(ROOKIE_WITH_CPU_SIMD)
+    if (cpu_avx2_fma_available()) {
+        simd::layer_norm_avx2(input, weight, bias, params, out);
+        return out;
+    }
+#endif
     float* out_data = out.data_ptr();
     for (std::size_t n = 0; n < batch; ++n) {
         const std::size_t batch_offset = n * channels * pixel_count;
