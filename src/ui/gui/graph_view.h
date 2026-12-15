@@ -8,6 +8,12 @@
 
 namespace rookie::ui::gui {
 
+enum class FilePickerTarget {
+    None,
+    InputImage,
+    ModelWeights,
+};
+
 struct GraphPreview {
     ImTextureRef texture{};
     int width{0};
@@ -31,6 +37,8 @@ struct GraphViewState {
     bool linking{false};
     NodeId link_from_node{0};
     int link_from_output{0};
+    bool context_menu_open{false};
+    ImVec2 context_menu_world{0.0F, 0.0F};
     std::string message;
     ImVec2 canvas_origin{0.0F, 0.0F};
     ImVec2 canvas_size{0.0F, 0.0F};
@@ -39,6 +47,9 @@ struct GraphViewState {
 struct GraphViewEvents {
     bool open_model_detail{false};
     NodeId detail_node{0};
+    bool open_file_picker{false};
+    NodeId file_picker_node{0};
+    FilePickerTarget file_picker_target{FilePickerTarget::None};
 };
 
 [[nodiscard]] ImVec2 node_size(NodeType type);

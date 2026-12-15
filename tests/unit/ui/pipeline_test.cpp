@@ -132,14 +132,23 @@ TEST(PipelineTest, RejectsInvalidResizeDimensions) {
     EXPECT_EQ(planned.status().code, StatusCode::InvalidArgument);
 }
 
-TEST(PipelineTest, RejectsInvalidModelTypeAndThreshold) {
+TEST(PipelineTest, RejectsUnsupportedModelTypeDirectly) {
     NodeGraph graph = make_default_graph();
     const NodeId model = node_ids_of_type(graph, NodeType::Model)[0];
     graph.find_node(model)->model_type = "unknown";
-    EXPECT_FALSE(plan_pipeline(graph).ok());
-    graph.find_node(model)->model_type = "upernet";
+    const auto planned = plan_pipeline(graph);
+    ASSERT_FALSE(planned.ok());
+    EXPECT_EQ(planned.status().code, StatusCode::Unsupported);
+    EXPECT_NE(planned.status().message.find("unknown"), std::string::npos);
+}
+
+TEST(PipelineTest, RejectsInvalidThreshold) {
+    NodeGraph graph = make_default_graph();
+    const NodeId model = node_ids_of_type(graph, NodeType::Model)[0];
     graph.find_node(model)->threshold = 1.5F;
-    EXPECT_FALSE(plan_pipeline(graph).ok());
+    const auto planned = plan_pipeline(graph);
+    ASSERT_FALSE(planned.ok());
+    EXPECT_EQ(planned.status().code, StatusCode::InvalidArgument);
 }
 
 TEST(PipelineTest, BuildsInferenceCommandWithResizeAndModel) {

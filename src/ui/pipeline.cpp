@@ -5,13 +5,11 @@
 #include <locale>
 #include <sstream>
 
+#include "ui/model_catalog.h"
+
 namespace rookie::ui {
 
 namespace {
-
-bool valid_model_type(const std::string& model_type) {
-    return model_type == "upernet" || model_type == "carvana" || model_type == "faceocc";
-}
 
 bool valid_resize_dimension(int dimension) {
     return dimension > 0 && dimension % 32 == 0;
@@ -47,9 +45,9 @@ common::Result<PipelinePlan> plan_pipeline(const NodeGraph& graph) {
     plan.model_type = model.model_type;
     plan.model_path = model.model_path;
     plan.threshold = model.threshold;
-    if (!valid_model_type(plan.model_type)) {
-        return common::Status::error(common::StatusCode::InvalidArgument,
-                                     "unsupported model type: " + plan.model_type);
+    if (find_model_info(plan.model_type) == nullptr) {
+        return common::Status::error(common::StatusCode::Unsupported,
+                                     "不支持的模型类型: " + plan.model_type);
     }
     if (!std::isfinite(plan.threshold) || plan.threshold < 0.0F || plan.threshold > 1.0F) {
         return common::Status::error(common::StatusCode::InvalidArgument,

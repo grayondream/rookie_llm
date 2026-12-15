@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "ui/model_catalog.h"
+
 namespace rookie::ui {
 
 namespace {
@@ -66,14 +68,8 @@ std::string_view to_string(NodeType type) {
 }
 
 std::string default_model_path(std::string_view model_type) {
-    if (model_type == "upernet") {
-        return "res/models/upernet-convnext-base/model.rkweight";
-    }
-    if (model_type == "carvana") {
-        return "res/models/carvana/model.rkweight";
-    }
-    if (model_type == "faceocc") {
-        return "res/models/faceocc/model.rkweight";
+    if (const ModelInfo* info = find_model_info(model_type); info != nullptr) {
+        return info->default_path;
     }
     return {};
 }

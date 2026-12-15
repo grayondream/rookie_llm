@@ -19,4 +19,6 @@ struct ProcessOutput {
     const std::filesystem::path& executable,
     const std::vector<std::string>& arguments);
 
+[[nodiscard]] std::string last_non_empty_line(const std::string& text);
+
 }

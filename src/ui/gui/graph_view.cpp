@@ -6,8 +6,13 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
+
+#include "imgui_stdlib.h"
+#include "ui/model_catalog.h"
 
 namespace rookie::ui::gui {
 
@@ -17,6 +22,18 @@ constexpr float kNodeWidth = 200.0F;
 constexpr float kHeaderHeight = 32.0F;
 constexpr float kFirstSocketY = 54.0F;
 constexpr float kSocketSpacing = 24.0F;
+constexpr float kControlX = 12.0F;
+constexpr float kControlWidth = kNodeWidth - 2.0F * kControlX;
+constexpr float kControlHeight = 26.0F;
+constexpr float kInputButtonY = 100.0F;
+constexpr float kResizeLabelY = 72.0F;
+constexpr float kResizeControlY = 88.0F;
+constexpr float kResizeHalfWidth = 84.0F;
+constexpr float kModelComboY = 78.0F;
+constexpr float kModelSliderY = 110.0F;
+constexpr float kModelPathY = 142.0F;
+constexpr float kModelHintY = 176.0F;
+constexpr float kWritePrefixY = 90.0F;
 
 struct SocketHit {
     bool valid{false};
@@ -64,11 +81,11 @@ ImVec2 default_position(NodeType type) {
         case NodeType::Resize:
             return ImVec2(235.0F, 150.0F);
         case NodeType::Model:
-            return ImVec2(455.0F, 150.0F);
+            return ImVec2(455.0F, 140.0F);
         case NodeType::OutputPreview:
             return ImVec2(675.0F, 30.0F);
         case NodeType::WriteFile:
-            return ImVec2(675.0F, 310.0F);
+            return ImVec2(675.0F, 320.0F);
     }
     return ImVec2(100.0F, 100.0F);
 }
@@ -102,15 +119,33 @@ std::string filename_or(const std::string& path, const char* empty_label) {
     return filename.empty() ? path : filename;
 }
 
-std::string format_threshold(float value) {
-    char buffer[32]{};
-    std::snprintf(buffer, sizeof(buffer), "%.2f", value);
-    return buffer;
-}
-
 bool point_inside(const ImVec2& point, const ImVec2& minimum, const ImVec2& maximum) {
     return point.x >= minimum.x && point.y >= minimum.y && point.x <= maximum.x &&
            point.y <= maximum.y;
+}
+
+bool point_in_widgets(NodeType type, const ImVec2& local) {
+    const bool in_x = local.x >= kControlX && local.x <= kControlX + kControlWidth;
+    if (!in_x) {
+        return false;
+    }
+    switch (type) {
+        case NodeType::ImageInput:
+            return local.y >= kInputButtonY - 2.0F &&
+                   local.y <= kInputButtonY + kControlHeight + 4.0F;
+        case NodeType::Resize:
+            return local.y >= kResizeControlY - 2.0F &&
+                   local.y <= kResizeControlY + kControlHeight + 4.0F;
+        case NodeType::Model:
+            return local.y >= kModelComboY - 2.0F &&
+                   local.y <= kModelPathY + kControlHeight + 4.0F;
+        case NodeType::WriteFile:
+            return local.y >= kWritePrefixY - 2.0F &&
+                   local.y <= kWritePrefixY + kControlHeight + 4.0F;
+        case NodeType::OutputPreview:
+            return false;
+    }
+    return false;
 }
 
 float distance_squared(const ImVec2& left, const ImVec2& right) {
@@ -163,16 +198,17 @@ std::unordered_map<NodeId, NodeScreenLayout> build_layouts(
 ImVec2 node_size(NodeType type) {
     switch (type) {
         case NodeType::ImageInput:
-        case NodeType::Resize:
-            return ImVec2(kNodeWidth, 108.0F);
-        case NodeType::Model:
             return ImVec2(kNodeWidth, 144.0F);
+        case NodeType::Resize:
+            return ImVec2(kNodeWidth, 148.0F);
+        case NodeType::Model:
+            return ImVec2(kNodeWidth, 204.0F);
         case NodeType::OutputPreview:
             return ImVec2(kNodeWidth, 236.0F);
         case NodeType::WriteFile:
-            return ImVec2(kNodeWidth, 132.0F);
+            return ImVec2(kNodeWidth, 136.0F);
     }
-    return ImVec2(kNodeWidth, 108.0F);
+    return ImVec2(kNodeWidth, 144.0F);
 }
 
 void ensure_positions(const NodeGraph& graph, GraphViewState& state) {
@@ -209,7 +245,7 @@ void ensure_positions(const NodeGraph& graph, GraphViewState& state) {
             ++collision_index;
             position = ImVec2(default_position(node.type).x,
                               default_position(node.type).y +
-                                  static_cast<float>(collision_index) * 170.0F);
+                                  static_cast<float>(collision_index) * 215.0F);
         }
         state.positions.emplace(node.id, position);
     }
@@ -226,19 +262,19 @@ void layout_default_graph(const NodeGraph& graph, GraphViewState& state) {
         ImVec2 position = default_position(node.type);
         switch (node.type) {
             case NodeType::ImageInput:
-                position.y += static_cast<float>(input_count++) * 170.0F;
+                position.y += static_cast<float>(input_count++) * 215.0F;
                 break;
             case NodeType::Resize:
-                position.y += static_cast<float>(resize_count++) * 170.0F;
+                position.y += static_cast<float>(resize_count++) * 215.0F;
                 break;
             case NodeType::Model:
-                position.y += static_cast<float>(model_count++) * 170.0F;
+                position.y += static_cast<float>(model_count++) * 215.0F;
                 break;
             case NodeType::OutputPreview:
-                position.y += static_cast<float>(preview_count++) * 250.0F;
+                position.y += static_cast<float>(preview_count++) * 270.0F;
                 break;
             case NodeType::WriteFile:
-                position.y += static_cast<float>(write_count++) * 170.0F;
+                position.y += static_cast<float>(write_count++) * 215.0F;
                 break;
         }
         state.positions.emplace(node.id, position);
@@ -258,11 +294,8 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
     const ImVec2 canvas_size = ImGui::GetContentRegionAvail();
     state.canvas_origin = origin;
     state.canvas_size = canvas_size;
-    ImGui::InvisibleButton("##graph_canvas_bg", canvas_size,
-                           ImGuiButtonFlags_MouseButtonLeft |
-                               ImGuiButtonFlags_MouseButtonRight |
-                               ImGuiButtonFlags_MouseButtonMiddle);
-    const bool canvas_hovered = ImGui::IsItemHovered();
+    const bool canvas_hovered =
+        ImGui::IsWindowHovered() && !state.context_menu_open;
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     draw_list->PushClipRect(origin, ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
                             true);
@@ -326,10 +359,27 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
         }
     }
 
+    bool widget_hit = false;
+    if (hovered_node != nullptr) {
+        const NodeScreenLayout& layout = layouts.at(hovered_node->id);
+        const ImVec2 local{(io.MousePos.x - layout.screen_min.x) / state.zoom,
+                           (io.MousePos.y - layout.screen_min.y) / state.zoom};
+        widget_hit = point_in_widgets(hovered_node->type, local);
+    }
+    const bool item_active = ImGui::IsAnyItemActive();
+
     const auto world_mouse = [&]() {
         return ImVec2((io.MousePos.x - origin.x - state.pan.x) / state.zoom,
                       (io.MousePos.y - origin.y - state.pan.y) / state.zoom);
     };
+    const auto request_file_picker = [&](NodeId node, FilePickerTarget target) {
+        state.selected_node = node;
+        state.message.clear();
+        events.open_file_picker = true;
+        events.file_picker_node = node;
+        events.file_picker_target = target;
+    };
+    bool open_context_menu_request = false;
 
     if (state.linking) {
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
@@ -367,7 +417,7 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
             state.panning = false;
             state.pan_button = -1;
         }
-    } else if (canvas_hovered) {
+    } else if (canvas_hovered && !item_active) {
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             if (socket_hit.valid && socket_hit.output) {
                 state.linking = true;
@@ -377,11 +427,18 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
                 state.message.clear();
             } else if (hovered_node != nullptr) {
                 state.selected_node = hovered_node->id;
-                if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    if (hovered_node->type == NodeType::Model) {
-                        events.open_model_detail = true;
-                        events.detail_node = hovered_node->id;
+                if (widget_hit) {
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                        hovered_node->type == NodeType::ImageInput) {
+                        request_file_picker(hovered_node->id, FilePickerTarget::InputImage);
                     }
+                } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                           hovered_node->type == NodeType::Model) {
+                    events.open_model_detail = true;
+                    events.detail_node = hovered_node->id;
+                } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                           hovered_node->type == NodeType::ImageInput) {
+                    request_file_picker(hovered_node->id, FilePickerTarget::InputImage);
                 } else {
                     const auto position = state.positions.find(hovered_node->id);
                     if (position != state.positions.end()) {
@@ -398,8 +455,10 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
                 state.pan_button = ImGuiMouseButton_Left;
             }
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            state.panning = true;
-            state.pan_button = ImGuiMouseButton_Right;
+            if (!widget_hit) {
+                state.context_menu_world = world_mouse();
+                open_context_menu_request = true;
+            }
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
             state.panning = true;
             state.pan_button = ImGuiMouseButton_Middle;
@@ -574,57 +633,58 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
                                IM_COL32(208, 214, 225, 255), label.c_str());
         }
 
-        const float content_max_width = (layout.world_size.x - 28.0F) * zoom;
-        const auto draw_content_line = [&](float world_y, const std::string& text,
-                                           ImU32 color) {
-            const ImVec2 screen{origin.x + state.pan.x +
-                                    (layout.world_position.x + 14.0F) * zoom,
-                                origin.y + state.pan.y +
-                                    (layout.world_position.y + world_y) * zoom};
-            const std::string clipped =
-                fit_text(font, body_size, text, content_max_width);
-            draw_list->AddText(font, body_size, screen, color, clipped.c_str());
+        const float content_max_width = kControlWidth * zoom;
+        const auto draw_local = [&](float local_x, float local_y, const std::string& text,
+                                    float font_size, ImU32 color) {
+            const ImVec2 screen{layout.screen_min.x + local_x * zoom,
+                                layout.screen_min.y + local_y * zoom};
+            const std::string clipped = fit_text(font, font_size, text, content_max_width);
+            draw_list->AddText(font, font_size, screen, color, clipped.c_str());
         };
 
         const ImU32 body_text = IM_COL32(205, 212, 224, 255);
         const ImU32 subtle_text = IM_COL32(150, 160, 178, 255);
+        const ImU32 error_text = IM_COL32(255, 120, 120, 255);
+        const float small_size = 11.0F * zoom;
         switch (node.type) {
             case NodeType::ImageInput:
-                draw_content_line(80.0F,
-                                  filename_or(node.input_path, "未选择输入文件"),
-                                  body_text);
+                draw_local(kControlX, 78.0F,
+                           filename_or(node.input_path, "未选择输入文件"), body_size,
+                           body_text);
                 break;
-            case NodeType::Resize:
-                draw_content_line(80.0F,
-                                  std::to_string(node.width) + " x " +
-                                      std::to_string(node.height),
-                                  body_text);
+            case NodeType::Resize: {
+                draw_local(kControlX, kResizeLabelY, "宽度", small_size, subtle_text);
+                draw_local(kControlX + kResizeHalfWidth + 8.0F, kResizeLabelY, "高度",
+                           small_size, subtle_text);
+                const bool valid = node.width > 0 && node.height > 0 &&
+                                   node.width % 32 == 0 && node.height % 32 == 0;
+                if (!valid) {
+                    draw_local(kControlX, 122.0F, "宽高需为 32 的倍数", small_size,
+                               error_text);
+                }
                 break;
-            case NodeType::Model:
-                draw_content_line(80.0F, node.model_type, body_text);
-                draw_content_line(100.0F,
-                                  "阈值 " + format_threshold(node.threshold), subtle_text);
-                draw_content_line(120.0F, "双击放大（预留）", subtle_text);
+            }
+            case NodeType::Model: {
+                const ModelInfo* info = find_model_info(node.model_type);
+                if (info == nullptr) {
+                    draw_local(kControlX, kModelHintY,
+                               "不支持的模型类型", small_size, error_text);
+                } else {
+                    draw_local(kControlX, kModelHintY, "双击查看完整结构", small_size,
+                               subtle_text);
+                }
                 break;
+            }
             case NodeType::WriteFile:
-                draw_content_line(80.0F, "输出前缀", subtle_text);
-                draw_content_line(100.0F,
-                                  node.output_prefix.empty()
-                                      ? "默认 res/result/<输入文件名>"
-                                      : node.output_prefix,
-                                  body_text);
+                draw_local(kControlX, 72.0F, "输出前缀", small_size, subtle_text);
                 break;
             case NodeType::OutputPreview: {
                 const ImVec2 box_min{
-                    origin.x + state.pan.x +
-                        (layout.world_position.x + 12.0F) * zoom,
-                    origin.y + state.pan.y +
-                        (layout.world_position.y + 74.0F) * zoom};
+                    layout.screen_min.x + 12.0F * zoom,
+                    layout.screen_min.y + 74.0F * zoom};
                 const ImVec2 box_max{
-                    origin.x + state.pan.x +
-                        (layout.world_position.x + layout.world_size.x - 12.0F) * zoom,
-                    origin.y + state.pan.y +
-                        (layout.world_position.y + layout.world_size.y - 12.0F) * zoom};
+                    layout.screen_min.x + (layout.world_size.x - 12.0F) * zoom,
+                    layout.screen_min.y + (layout.world_size.y - 12.0F) * zoom};
                 draw_list->AddRectFilled(box_min, box_max, IM_COL32(16, 18, 23, 255),
                                          4.0F * zoom);
                 if (preview.valid()) {
@@ -686,6 +746,139 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
     }
 
     draw_list->PopClipRect();
+
+    const auto submit_node_widgets = [&](const Node& node) {
+        const auto layout_iterator = layouts.find(node.id);
+        if (layout_iterator == layouts.end()) {
+            return;
+        }
+        Node* mutable_node = graph.find_node(node.id);
+        if (mutable_node == nullptr) {
+            return;
+        }
+        const NodeScreenLayout& layout = layout_iterator->second;
+        ImGui::PushID(static_cast<int>(node.id));
+        ImGui::PushFont(font, 13.0F * zoom);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            ImVec2(5.0F * zoom, 2.0F * zoom));
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing,
+                            ImVec2(6.0F * zoom, 4.0F * zoom));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0F * zoom);
+        const auto place = [&](float local_x, float local_y) {
+            ImGui::SetCursorScreenPos(
+                ImVec2(layout.screen_min.x + local_x * zoom,
+                       layout.screen_min.y + local_y * zoom));
+        };
+        switch (node.type) {
+            case NodeType::ImageInput:
+                place(kControlX, kInputButtonY);
+                if (ImGui::Button("选择输入文件",
+                                  ImVec2(kControlWidth * zoom, kControlHeight * zoom))) {
+                    request_file_picker(node.id, FilePickerTarget::InputImage);
+                }
+                break;
+            case NodeType::Resize: {
+                place(kControlX, kResizeControlY);
+                ImGui::SetNextItemWidth(kResizeHalfWidth * zoom);
+                ImGui::InputInt("##width", &mutable_node->width, 32, 128);
+                place(kControlX + kResizeHalfWidth + 8.0F, kResizeControlY);
+                ImGui::SetNextItemWidth(kResizeHalfWidth * zoom);
+                ImGui::InputInt("##height", &mutable_node->height, 32, 128);
+                break;
+            }
+            case NodeType::Model: {
+                place(kControlX, kModelComboY);
+                ImGui::SetNextItemWidth(kControlWidth * zoom);
+                const ModelInfo* info = find_model_info(mutable_node->model_type);
+                const std::string preview =
+                    info != nullptr
+                        ? info->display_name
+                        : mutable_node->model_type + "（不支持）";
+                if (ImGui::BeginCombo("##model_type", preview.c_str())) {
+                    for (const ModelInfo& item : supported_models()) {
+                        const bool selected = mutable_node->model_type == item.type;
+                        if (ImGui::Selectable(item.display_name.c_str(), selected)) {
+                            const std::string old_default =
+                                default_model_path(mutable_node->model_type);
+                            if (mutable_node->model_path.empty() ||
+                                mutable_node->model_path == old_default) {
+                                mutable_node->model_path = item.default_path;
+                            }
+                            mutable_node->model_type = item.type;
+                        }
+                        if (selected) {
+                            ImGui::SetItemDefaultFocus();
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                place(kControlX, kModelSliderY);
+                ImGui::SetNextItemWidth(kControlWidth * zoom);
+                ImGui::SliderFloat("##threshold", &mutable_node->threshold, 0.0F, 1.0F,
+                                   "阈值 %.2f");
+                place(kControlX, kModelPathY);
+                ImGui::SetNextItemWidth((kControlWidth - 32.0F) * zoom);
+                ImGui::InputTextWithHint("##model_path", "权重路径",
+                                         &mutable_node->model_path);
+                place(kControlX + kControlWidth - 28.0F, kModelPathY);
+                if (ImGui::Button("...",
+                                  ImVec2(28.0F * zoom, kControlHeight * zoom))) {
+                    request_file_picker(node.id, FilePickerTarget::ModelWeights);
+                }
+                break;
+            }
+            case NodeType::WriteFile:
+                place(kControlX, kWritePrefixY);
+                ImGui::SetNextItemWidth(kControlWidth * zoom);
+                ImGui::InputTextWithHint("##output_prefix", "留空默认 res/result/<输入名>",
+                                         &mutable_node->output_prefix);
+                break;
+            case NodeType::OutputPreview:
+                break;
+        }
+        ImGui::PopStyleVar(3);
+        ImGui::PopFont();
+        ImGui::PopID();
+    };
+
+    for (const Node& node : graph.nodes()) {
+        if (node.id != state.selected_node) {
+            submit_node_widgets(node);
+        }
+    }
+    if (state.selected_node != 0) {
+        if (const Node* selected = graph.find_node(state.selected_node);
+            selected != nullptr) {
+            submit_node_widgets(*selected);
+        }
+    }
+
+    if (open_context_menu_request) {
+        ImGui::OpenPopup("##canvas_add_node_menu");
+        state.context_menu_open = true;
+    }
+    if (state.context_menu_open) {
+        if (ImGui::BeginPopup("##canvas_add_node_menu")) {
+            ImGui::TextDisabled("在鼠标位置添加节点");
+            ImGui::Separator();
+            const NodeType addable[] = {NodeType::ImageInput, NodeType::Resize,
+                                        NodeType::Model, NodeType::OutputPreview,
+                                        NodeType::WriteFile};
+            for (NodeType type : addable) {
+                const std::string label{to_string(type)};
+                if (ImGui::MenuItem(label.c_str())) {
+                    const NodeId new_id = graph.add_node(type);
+                    state.positions[new_id] = state.context_menu_world;
+                    state.selected_node = new_id;
+                    state.message.clear();
+                }
+            }
+            ImGui::EndPopup();
+        } else {
+            state.context_menu_open = false;
+        }
+    }
+
     ImGui::EndChild();
 }
 

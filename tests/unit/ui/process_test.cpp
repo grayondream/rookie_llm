@@ -9,7 +9,14 @@
 namespace {
 
 using rookie::common::StatusCode;
+using rookie::ui::last_non_empty_line;
 using rookie::ui::run_process;
+
+TEST(ProcessTest, ExtractsLastNonEmptyLine) {
+    EXPECT_EQ(last_non_empty_line("first\nsecond\r\n\n"), "second");
+    EXPECT_EQ(last_non_empty_line("   \n\t"), "");
+    EXPECT_EQ(last_non_empty_line("single"), "single");
+}
 
 TEST(ProcessTest, RunsCommandAndCapturesOutput) {
     const auto result = run_process("/bin/echo", {"hello", "world"});

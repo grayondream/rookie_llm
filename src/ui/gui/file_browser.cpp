@@ -18,22 +18,39 @@ struct BrowserEntry {
     bool directory{false};
 };
 
-bool is_image_file(const std::filesystem::path& path) {
+std::string lower_extension(const std::filesystem::path& path) {
     std::string extension = path.extension().string();
     std::transform(extension.begin(), extension.end(), extension.begin(),
                    [](unsigned char character) {
                        return static_cast<char>(std::tolower(character));
                    });
+    return extension;
+}
+
+bool is_image_file(const std::filesystem::path& path) {
+    const std::string extension = lower_extension(path);
     return extension == ".png" || extension == ".jpg" || extension == ".jpeg" ||
            extension == ".bmp" || extension == ".tif" || extension == ".tiff" ||
            extension == ".webp";
 }
 
+bool is_model_weight_file(const std::filesystem::path& path) {
+    return lower_extension(path) == ".rkweight";
 }
 
-void FileBrowser::open(const std::string& initial_path) {
+bool matches_filter(const std::filesystem::path& path, FileFilter filter) {
+    if (filter == FileFilter::Images) {
+        return is_image_file(path);
+    }
+    return is_model_weight_file(path);
+}
+
+}
+
+void FileBrowser::open(const std::string& initial_path, FileFilter filter) {
     std::error_code error;
     const std::filesystem::path initial{initial_path};
+    filter_ = filter;
     directory_.clear();
     selected_entry_.clear();
     error_.clear();
@@ -52,8 +69,10 @@ void FileBrowser::open(const std::string& initial_path) {
         }
     }
     if (directory_.empty()) {
-        if (std::filesystem::is_directory("res/imgs", error)) {
-            directory_ = "res/imgs";
+        const char* default_directory =
+            filter_ == FileFilter::Images ? "res/imgs" : "res/models";
+        if (std::filesystem::is_directory(default_directory, error)) {
+            directory_ = default_directory;
         } else {
             directory_ = std::filesystem::current_path(error);
         }
@@ -78,14 +97,15 @@ void FileBrowser::navigate(const std::filesystem::path& directory) {
 }
 
 bool FileBrowser::draw(std::string& selected_path) {
-    constexpr const char* kPopupId = "选择输入图像";
+    const char* popup_id =
+        filter_ == FileFilter::Images ? "选择输入图像" : "选择模型权重";
     if (open_requested_) {
-        ImGui::OpenPopup(kPopupId);
+        ImGui::OpenPopup(popup_id);
         open_requested_ = false;
     }
     bool chosen = false;
     std::string chosen_path;
-    if (ImGui::BeginPopupModal(kPopupId, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    if (ImGui::BeginPopupModal(popup_id, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         active_ = true;
         ImGui::TextUnformatted(("当前目录: " + directory_.string()).c_str());
         if (ImGui::Button("上一级")) {
@@ -98,8 +118,9 @@ bool FileBrowser::draw(std::string& selected_path) {
             error_.clear();
         }
         ImGui::SameLine();
-        ImGui::TextDisabled("双击目录进入，双击图片选择");
-        ImGui::Separator();
+        ImGui::TextDisabled(filter_ == FileFilter::Images
+                                ? "双击目录进入，双击图片选择"
+                                : "双击目录进入，双击 .rkweight 选择");
 
         std::vector<BrowserEntry> entries;
         std::error_code error;
@@ -111,7 +132,7 @@ bool FileBrowser::draw(std::string& selected_path) {
                 if (!is_directory && !entry.is_regular_file(entry_error)) {
                     continue;
                 }
-                if (!is_directory && !is_image_file(entry.path())) {
+                if (!is_directory && !matches_filter(entry.path(), filter_)) {
                     continue;
                 }
                 entries.push_back(
@@ -131,7 +152,8 @@ bool FileBrowser::draw(std::string& selected_path) {
         std::filesystem::path next_directory;
         ImGui::BeginChild("##file_list", ImVec2(600.0F, 320.0F), true);
         if (entries.empty()) {
-            ImGui::TextDisabled("目录中没有可选图片");
+            ImGui::TextDisabled(filter_ == FileFilter::Images ? "目录中没有可选图片"
+                                                              : "目录中没有 .rkweight 文件");
         }
         for (std::size_t index = 0; index < entries.size(); ++index) {
             const BrowserEntry& entry = entries[index];

@@ -25,6 +25,7 @@
 #include "imgui_stdlib.h"
 #include "texture.h"
 #include "ui/graph.h"
+#include "ui/model_catalog.h"
 #include "ui/pipeline.h"
 #include "ui/process.h"
 
@@ -211,11 +212,28 @@ public:
         draw_inspector();
         ImGui::EndChild();
 
+        if (events.open_file_picker) {
+            if (Node* node = graph_.find_node(events.file_picker_node);
+                node != nullptr) {
+                file_browser_target_ = node->id;
+                if (events.file_picker_target == FilePickerTarget::ModelWeights) {
+                    file_browser_filter_ = FileFilter::ModelWeights;
+                    file_browser_.open(node->model_path, FileFilter::ModelWeights);
+                } else {
+                    file_browser_filter_ = FileFilter::Images;
+                    file_browser_.open(node->input_path, FileFilter::Images);
+                }
+            }
+        }
         std::string chosen_path;
         if (file_browser_.draw(chosen_path)) {
             if (Node* node = graph_.find_node(file_browser_target_);
                 node != nullptr) {
-                node->input_path = std::move(chosen_path);
+                if (file_browser_filter_ == FileFilter::ModelWeights) {
+                    node->model_path = std::move(chosen_path);
+                } else {
+                    node->input_path = std::move(chosen_path);
+                }
             }
         }
         if (events.open_model_detail) {
@@ -267,6 +285,7 @@ private:
         detail_model_node_ = 0;
         open_model_detail_ = false;
         file_browser_target_ = 0;
+        file_browser_filter_ = FileFilter::Images;
         result_texture_.clear();
         std::lock_guard<std::mutex> lock(run_mutex_);
         run_state_.status = RunStatus::Idle;
@@ -341,9 +360,15 @@ private:
                     return;
                 }
                 if (process.value().exit_code != 0) {
-                    set_run_failure("推理失败，退出码 " +
-                                        std::to_string(process.value().exit_code),
-                                    process.value().output);
+                    const std::string detail =
+                        last_non_empty_line(process.value().output);
+                    std::string message =
+                        "推理失败，退出码 " +
+                        std::to_string(process.value().exit_code);
+                    if (!detail.empty()) {
+                        message += ": " + detail;
+                    }
+                    set_run_failure(message, process.value().output);
                     return;
                 }
                 if (!output_prefixes.empty()) {
@@ -424,8 +449,9 @@ private:
         ImGui::Separator();
         ImGui::TextDisabled("操作提示");
         ImGui::TextWrapped(
-            "拖动节点移动位置；从右侧输出圆点拖到左侧输入圆点连线；滚轮缩放，"
-            "右键或空白处拖动平移。双击模型节点打开结果放大面板。");
+            "右键画布打开菜单添加节点；拖动节点移动；从右侧输出圆点拖到左侧输入圆点连线；"
+            "滚轮缩放；左键空白处或中键拖动平移。节点上的参数可直接修改，"
+            "双击输入节点选择图片，双击模型节点查看完整结构。");
         ImGui::Separator();
         ImGui::TextDisabled("推理在独立 rookie_app 子进程中执行。");
     }
@@ -445,7 +471,8 @@ private:
                 ImGui::InputText("输入文件", &node->input_path);
                 if (ImGui::Button("选择输入文件...", ImVec2(-1.0F, 0.0F))) {
                     file_browser_target_ = node->id;
-                    file_browser_.open(node->input_path);
+                    file_browser_filter_ = FileFilter::Images;
+                    file_browser_.open(node->input_path, FileFilter::Images);
                 }
                 if (node->input_path.empty()) {
                     ImGui::TextColored(ImVec4(1.0F, 0.55F, 0.45F, 1.0F),
@@ -461,29 +488,45 @@ private:
                                        "宽高必须为 32 的正整数倍");
                 }
             } else if (node->type == NodeType::Model) {
-                const char* types[] = {"upernet", "carvana", "faceocc"};
-                int current = 0;
-                for (int index = 0; index < 3; ++index) {
-                    if (node->model_type == types[index]) {
-                        current = index;
-                        break;
+                const ModelInfo* current_info = find_model_info(node->model_type);
+                const std::string preview =
+                    current_info != nullptr
+                        ? current_info->display_name
+                        : node->model_type + "（不支持）";
+                if (ImGui::BeginCombo("模型类型", preview.c_str())) {
+                    for (const ModelInfo& item : supported_models()) {
+                        const bool selected = node->model_type == item.type;
+                        if (ImGui::Selectable(item.display_name.c_str(), selected)) {
+                            const std::string old_default =
+                                default_model_path(node->model_type);
+                            if (node->model_path.empty() ||
+                                node->model_path == old_default) {
+                                node->model_path = item.default_path;
+                            }
+                            node->model_type = item.type;
+                        }
+                        if (selected) {
+                            ImGui::SetItemDefaultFocus();
+                        }
                     }
+                    ImGui::EndCombo();
                 }
-                if (ImGui::Combo("模型类型", &current, types, 3)) {
-                    const std::string old_default =
-                        default_model_path(node->model_type);
-                    const std::string new_type = types[current];
-                    if (node->model_path.empty() || node->model_path == old_default) {
-                        node->model_path = default_model_path(new_type);
-                    }
-                    node->model_type = new_type;
+                if (find_model_info(node->model_type) == nullptr) {
+                    ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.45F, 1.0F),
+                                       "不支持的模型类型，运行时会直接报错");
                 }
                 ImGui::InputText("权重路径", &node->model_path);
+                if (ImGui::Button("选择权重文件...", ImVec2(-1.0F, 0.0F))) {
+                    file_browser_target_ = node->id;
+                    file_browser_filter_ = FileFilter::ModelWeights;
+                    file_browser_.open(node->model_path, FileFilter::ModelWeights);
+                }
                 if (ImGui::Button("恢复默认权重", ImVec2(-1.0F, 0.0F))) {
                     node->model_path = default_model_path(node->model_type);
                 }
                 ImGui::SliderFloat("阈值", &node->threshold, 0.0F, 1.0F, "%.2f");
-                ImGui::TextWrapped("双击画布中的模型节点可打开结果放大面板（已预留）。");
+                ImGui::TextWrapped(
+                    "双击画布中的模型节点可查看完整模型结构和最新结果。");
             } else if (node->type == NodeType::OutputPreview) {
                 if (result_texture_.valid()) {
                     const GraphPreview preview = make_preview(result_texture_);
@@ -528,7 +571,7 @@ private:
     }
 
     void draw_model_detail_popup() {
-        constexpr const char* kTitle = "模型结果放大";
+        constexpr const char* kTitle = "模型结构 / 结果";
         if (open_model_detail_) {
             ImGui::OpenPopup(kTitle);
             open_model_detail_ = false;
@@ -536,24 +579,51 @@ private:
         if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             return;
         }
-        if (const Node* node = graph_.find_node(detail_model_node_); node != nullptr) {
-            ImGui::Text("模型类型: %s", node->model_type.c_str());
+        const Node* node = graph_.find_node(detail_model_node_);
+        const ModelInfo* info =
+            node != nullptr ? find_model_info(node->model_type) : nullptr;
+        if (node != nullptr) {
+            ImGui::Text("模型: %s (%s)",
+                        info != nullptr ? info->display_name.c_str()
+                                        : node->model_type.c_str(),
+                        node->model_type.c_str());
             ImGui::Text("权重: %s", node->model_path.c_str());
             ImGui::Text("阈值: %.2f", node->threshold);
+            if (info != nullptr) {
+                ImGui::Text("默认输入: %dx%d | 归一化: %s", info->default_width,
+                            info->default_height, info->normalization.c_str());
+            } else {
+                ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.45F, 1.0F),
+                                   "不支持的模型类型: %s", node->model_type.c_str());
+            }
         }
         ImGui::Separator();
+        ImGui::BeginChild("##model_structure_panel", ImVec2(600.0F, 430.0F), true);
+        ImGui::SeparatorText("模型完整结构");
+        if (info != nullptr) {
+            for (const std::string& line : info->architecture_lines) {
+                ImGui::TextWrapped("%s", line.c_str());
+            }
+        } else {
+            ImGui::TextWrapped("该模型类型不在支持列表中，运行时会直接报错。");
+        }
+        ImGui::EndChild();
+        ImGui::SameLine();
+        ImGui::BeginChild("##model_result_panel", ImVec2(420.0F, 430.0F), true);
+        ImGui::SeparatorText("最新结果");
         const RunSnapshot snapshot = snapshot_run();
         if (result_texture_.valid()) {
             const GraphPreview preview = make_preview(result_texture_);
-            const ImVec2 size = fit_image(preview, 740.0F, 430.0F);
+            const ImVec2 size = fit_image(preview, 400.0F, 370.0F);
             ImGui::Image(preview.texture, size);
             if (!snapshot.overlay_path.empty()) {
-                ImGui::TextDisabled("%s", snapshot.overlay_path.c_str());
+                ImGui::TextWrapped("%s", snapshot.overlay_path.c_str());
             }
         } else {
-            ImGui::Dummy(ImVec2(740.0F, 360.0F));
-            ImGui::TextDisabled("尚无模型结果。运行后这里将显示放大的结果预览（预留）。");
+            ImGui::Dummy(ImVec2(400.0F, 330.0F));
+            ImGui::TextDisabled("尚无模型结果。运行后这里将显示最新结果。");
         }
+        ImGui::EndChild();
         ImGui::Separator();
         if (ImGui::Button("关闭")) {
             ImGui::CloseCurrentPopup();
@@ -564,6 +634,7 @@ private:
     NodeGraph graph_;
     GraphViewState view_;
     FileBrowser file_browser_;
+    FileFilter file_browser_filter_{FileFilter::Images};
     NodeId file_browser_target_{0};
     ImageTexture result_texture_;
     std::mutex run_mutex_;

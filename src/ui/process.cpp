@@ -82,4 +82,16 @@ common::Result<ProcessOutput> run_process(const std::filesystem::path& executabl
     return result;
 }
 
+std::string last_non_empty_line(const std::string& text) {
+    const std::size_t end = text.find_last_not_of(" \t\r\n");
+    if (end == std::string::npos) {
+        return {};
+    }
+    const std::size_t begin = text.rfind('\n', end);
+    if (begin == std::string::npos) {
+        return text.substr(0, end + 1U);
+    }
+    return text.substr(begin + 1U, end - begin);
+}
+
 }
