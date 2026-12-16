@@ -295,7 +295,7 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
     state.canvas_origin = origin;
     state.canvas_size = canvas_size;
     const bool canvas_hovered =
-        ImGui::IsWindowHovered() && !state.context_menu_open;
+        ImGui::IsWindowHovered() && !state.context_menu_open && !state.node_menu_open;
     ImDrawList* draw_list = ImGui::GetWindowDrawList();
     draw_list->PushClipRect(origin, ImVec2(origin.x + canvas_size.x, origin.y + canvas_size.y),
                             true);
@@ -379,7 +379,29 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
         events.file_picker_node = node;
         events.file_picker_target = target;
     };
+    const auto remove_node_from_view = [&](NodeId node_id) {
+        const auto status = graph.remove_node(node_id);
+        if (status.ok()) {
+            if (state.selected_node == node_id) {
+                state.selected_node = 0;
+            }
+            state.positions.erase(node_id);
+            if (state.drag_node == node_id) {
+                state.dragging = false;
+            }
+            if (state.link_from_node == node_id) {
+                state.linking = false;
+            }
+            if (state.node_menu_node == node_id) {
+                state.node_menu_node = 0;
+            }
+            state.message.clear();
+        } else {
+            state.message = status.message;
+        }
+    };
     bool open_context_menu_request = false;
+    bool open_node_menu_request = false;
 
     if (state.linking) {
         if (ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
@@ -417,70 +439,67 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
             state.panning = false;
             state.pan_button = -1;
         }
-    } else if (canvas_hovered && !item_active) {
-        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-            if (socket_hit.valid && socket_hit.output) {
-                state.linking = true;
-                state.link_from_node = socket_hit.node;
-                state.link_from_output = socket_hit.index;
-                state.selected_node = socket_hit.node;
-                state.message.clear();
-            } else if (hovered_node != nullptr) {
+    } else if (canvas_hovered) {
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            if (hovered_node != nullptr) {
                 state.selected_node = hovered_node->id;
-                if (widget_hit) {
-                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-                        hovered_node->type == NodeType::ImageInput) {
-                        request_file_picker(hovered_node->id, FilePickerTarget::InputImage);
-                    }
-                } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-                           hovered_node->type == NodeType::Model) {
-                    events.open_model_detail = true;
-                    events.detail_node = hovered_node->id;
-                } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
-                           hovered_node->type == NodeType::ImageInput) {
-                    request_file_picker(hovered_node->id, FilePickerTarget::InputImage);
-                } else {
-                    const auto position = state.positions.find(hovered_node->id);
-                    if (position != state.positions.end()) {
-                        const ImVec2 mouse = world_mouse();
-                        state.drag_offset = ImVec2(mouse.x - position->second.x,
-                                                   mouse.y - position->second.y);
-                        state.dragging = true;
-                        state.drag_node = hovered_node->id;
-                    }
-                }
-            } else {
-                state.selected_node = 0;
-                state.panning = true;
-                state.pan_button = ImGuiMouseButton_Left;
-            }
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-            if (!widget_hit) {
+                state.node_menu_node = hovered_node->id;
+                state.context_menu_world = world_mouse();
+                open_node_menu_request = true;
+            } else if (!item_active) {
                 state.context_menu_world = world_mouse();
                 open_context_menu_request = true;
             }
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
-            state.panning = true;
-            state.pan_button = ImGuiMouseButton_Middle;
+        } else if (!item_active) {
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+                if (socket_hit.valid && socket_hit.output) {
+                    state.linking = true;
+                    state.link_from_node = socket_hit.node;
+                    state.link_from_output = socket_hit.index;
+                    state.selected_node = socket_hit.node;
+                    state.message.clear();
+                } else if (hovered_node != nullptr) {
+                    state.selected_node = hovered_node->id;
+                    if (widget_hit) {
+                        if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                            hovered_node->type == NodeType::ImageInput) {
+                            request_file_picker(hovered_node->id,
+                                                FilePickerTarget::InputImage);
+                        }
+                    } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                               hovered_node->type == NodeType::Model) {
+                        events.open_model_detail = true;
+                        events.detail_node = hovered_node->id;
+                    } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) &&
+                               hovered_node->type == NodeType::ImageInput) {
+                        request_file_picker(hovered_node->id,
+                                            FilePickerTarget::InputImage);
+                    } else {
+                        const auto position = state.positions.find(hovered_node->id);
+                        if (position != state.positions.end()) {
+                            const ImVec2 mouse = world_mouse();
+                            state.drag_offset =
+                                ImVec2(mouse.x - position->second.x,
+                                       mouse.y - position->second.y);
+                            state.dragging = true;
+                            state.drag_node = hovered_node->id;
+                        }
+                    }
+                } else {
+                    state.selected_node = 0;
+                    state.panning = true;
+                    state.pan_button = ImGuiMouseButton_Left;
+                }
+            } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
+                state.panning = true;
+                state.pan_button = ImGuiMouseButton_Middle;
+            }
         }
     }
 
     if (canvas_hovered && !io.WantTextInput && state.selected_node != 0 &&
         ImGui::IsKeyPressed(ImGuiKey_Delete, false)) {
-        const NodeId removed_id = state.selected_node;
-        const auto status = graph.remove_node(removed_id);
-        if (status.ok()) {
-            state.selected_node = 0;
-            state.positions.erase(removed_id);
-            if (state.drag_node == removed_id) {
-                state.dragging = false;
-            }
-            if (state.link_from_node == removed_id) {
-                state.linking = false;
-            }
-        } else {
-            state.message = status.message;
-        }
+        remove_node_from_view(state.selected_node);
     }
 
     layouts = build_layouts(graph, state, origin);
@@ -857,6 +876,10 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
         ImGui::OpenPopup("##canvas_add_node_menu");
         state.context_menu_open = true;
     }
+    if (open_node_menu_request) {
+        ImGui::OpenPopup("##node_context_menu");
+        state.node_menu_open = true;
+    }
     if (state.context_menu_open) {
         if (ImGui::BeginPopup("##canvas_add_node_menu")) {
             ImGui::TextDisabled("在鼠标位置添加节点");
@@ -876,6 +899,29 @@ void draw_graph_view(NodeGraph& graph, GraphViewState& state, const GraphPreview
             ImGui::EndPopup();
         } else {
             state.context_menu_open = false;
+        }
+    }
+    if (state.node_menu_open) {
+        if (ImGui::BeginPopup("##node_context_menu")) {
+            Node* node = graph.find_node(state.node_menu_node);
+            if (node != nullptr) {
+                const std::string header = "节点 #" + std::to_string(node->id) + " · " +
+                                           std::string(to_string(node->type));
+                ImGui::TextDisabled("%s", header.c_str());
+                ImGui::Separator();
+                if (ImGui::MenuItem("编辑")) {
+                    state.selected_node = node->id;
+                    events.edit_node = true;
+                    events.edit_node_id = node->id;
+                }
+                if (ImGui::MenuItem("删除")) {
+                    remove_node_from_view(node->id);
+                }
+            }
+            ImGui::EndPopup();
+        } else {
+            state.node_menu_open = false;
+            state.node_menu_node = 0;
         }
     }
 

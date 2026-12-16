@@ -38,6 +38,8 @@ struct GraphViewState {
     NodeId link_from_node{0};
     int link_from_output{0};
     bool context_menu_open{false};
+    bool node_menu_open{false};
+    NodeId node_menu_node{0};
     ImVec2 context_menu_world{0.0F, 0.0F};
     std::string message;
     ImVec2 canvas_origin{0.0F, 0.0F};
@@ -50,6 +52,8 @@ struct GraphViewEvents {
     bool open_file_picker{false};
     NodeId file_picker_node{0};
     FilePickerTarget file_picker_target{FilePickerTarget::None};
+    bool edit_node{false};
+    NodeId edit_node_id{0};
 };
 
 [[nodiscard]] ImVec2 node_size(NodeType type);

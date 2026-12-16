@@ -43,6 +43,7 @@ xmake f --with_ui=n
 ## Canvas controls
 
 - Right-click the canvas to open the add-node menu at the mouse position.
+- Right-click a node to open its menu with `编辑` and `删除`; `编辑` opens the node edit dialog.
 - Drag a node title/body to move it; drag from an output socket to an input socket to connect.
 - Drag empty canvas or middle-drag to pan; mouse wheel zooms.
 - `Delete` removes the selected node.

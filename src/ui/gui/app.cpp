@@ -240,7 +240,12 @@ public:
             detail_model_node_ = events.detail_node;
             open_model_detail_ = true;
         }
+        if (events.edit_node) {
+            edit_node_ = events.edit_node_id;
+            open_edit_node_ = true;
+        }
         draw_model_detail_popup();
+        draw_edit_node_popup();
         ImGui::End();
     }
 
@@ -284,6 +289,8 @@ private:
         view_.selected_node = models.empty() ? 0 : models.front();
         detail_model_node_ = 0;
         open_model_detail_ = false;
+        edit_node_ = 0;
+        open_edit_node_ = false;
         file_browser_target_ = 0;
         file_browser_filter_ = FileFilter::Images;
         result_texture_.clear();
@@ -449,11 +456,137 @@ private:
         ImGui::Separator();
         ImGui::TextDisabled("操作提示");
         ImGui::TextWrapped(
-            "右键画布打开菜单添加节点；拖动节点移动；从右侧输出圆点拖到左侧输入圆点连线；"
-            "滚轮缩放；左键空白处或中键拖动平移。节点上的参数可直接修改，"
-            "双击输入节点选择图片，双击模型节点查看完整结构。");
+            "右键画布打开菜单添加节点；右键节点打开菜单可编辑或删除；拖动节点移动；"
+            "从右侧输出圆点拖到左侧输入圆点连线；滚轮缩放；左键空白处或中键拖动平移。"
+            "节点上的参数可直接修改，双击输入节点选择图片，双击模型节点查看完整结构。");
         ImGui::Separator();
         ImGui::TextDisabled("推理在独立 rookie_app 子进程中执行。");
+    }
+
+    void draw_node_fields(Node* node, bool close_edit_on_browser = false) {
+        if (node->type == NodeType::ImageInput) {
+            ImGui::InputText("输入文件", &node->input_path);
+            if (ImGui::Button("选择输入文件...", ImVec2(-1.0F, 0.0F))) {
+                file_browser_target_ = node->id;
+                file_browser_filter_ = FileFilter::Images;
+                file_browser_.open(node->input_path, FileFilter::Images);
+                if (close_edit_on_browser) {
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            if (node->input_path.empty()) {
+                ImGui::TextColored(ImVec4(1.0F, 0.55F, 0.45F, 1.0F),
+                                   "请选择输入图像");
+            }
+        } else if (node->type == NodeType::Resize) {
+            ImGui::InputInt("宽度", &node->width, 32, 128);
+            ImGui::InputInt("高度", &node->height, 32, 128);
+            const bool valid = node->width > 0 && node->height > 0 &&
+                               node->width % 32 == 0 && node->height % 32 == 0;
+            if (!valid) {
+                ImGui::TextColored(ImVec4(1.0F, 0.55F, 0.45F, 1.0F),
+                                   "宽高必须为 32 的正整数倍");
+            }
+        } else if (node->type == NodeType::Model) {
+            const ModelInfo* current_info = find_model_info(node->model_type);
+            const std::string preview =
+                current_info != nullptr
+                    ? current_info->display_name
+                    : node->model_type + "（不支持）";
+            if (ImGui::BeginCombo("模型类型", preview.c_str())) {
+                for (const ModelInfo& item : supported_models()) {
+                    const bool selected = node->model_type == item.type;
+                    if (ImGui::Selectable(item.display_name.c_str(), selected)) {
+                        const std::string old_default =
+                            default_model_path(node->model_type);
+                        if (node->model_path.empty() ||
+                            node->model_path == old_default) {
+                            node->model_path = item.default_path;
+                        }
+                        node->model_type = item.type;
+                    }
+                    if (selected) {
+                        ImGui::SetItemDefaultFocus();
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (find_model_info(node->model_type) == nullptr) {
+                ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.45F, 1.0F),
+                                   "不支持的模型类型，运行时会直接报错");
+            }
+            ImGui::InputText("权重路径", &node->model_path);
+            if (ImGui::Button("选择权重文件...", ImVec2(-1.0F, 0.0F))) {
+                file_browser_target_ = node->id;
+                file_browser_filter_ = FileFilter::ModelWeights;
+                file_browser_.open(node->model_path, FileFilter::ModelWeights);
+                if (close_edit_on_browser) {
+                    ImGui::CloseCurrentPopup();
+                }
+            }
+            if (ImGui::Button("恢复默认权重", ImVec2(-1.0F, 0.0F))) {
+                node->model_path = default_model_path(node->model_type);
+            }
+            ImGui::SliderFloat("阈值", &node->threshold, 0.0F, 1.0F, "%.2f");
+            ImGui::TextWrapped(
+                "双击画布中的模型节点可查看完整模型结构和最新结果。");
+        } else if (node->type == NodeType::OutputPreview) {
+            if (result_texture_.valid()) {
+                const GraphPreview preview = make_preview(result_texture_);
+                const ImVec2 size = fit_image(preview, 280.0F, 180.0F);
+                ImGui::Image(preview.texture, size);
+                ImGui::TextDisabled("最新推理 overlay 预览");
+            } else {
+                ImGui::TextDisabled("尚无预览结果");
+            }
+        } else if (node->type == NodeType::WriteFile) {
+            ImGui::InputTextWithHint("输出前缀", "留空则 res/result/<输入文件名>",
+                                     &node->output_prefix);
+            ImGui::TextWrapped(
+                "会写出 <前缀>_mask.png 和 <前缀>_overlay.png。前缀目录会自动创建。");
+        }
+    }
+
+    void draw_edit_node_popup() {
+        constexpr const char* kTitle = "编辑节点";
+        if (open_edit_node_) {
+            ImGui::OpenPopup(kTitle);
+            open_edit_node_ = false;
+        }
+        if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+            return;
+        }
+        Node* node = graph_.find_node(edit_node_);
+        if (node != nullptr) {
+            const std::string type_name{to_string(node->type)};
+            ImGui::Text("类型: %s | 节点 #%lld", type_name.c_str(),
+                        static_cast<long long>(node->id));
+            ImGui::Separator();
+            ImGui::PushItemWidth(380.0F);
+            draw_node_fields(node, true);
+            ImGui::PopItemWidth();
+            ImGui::Separator();
+            if (ImGui::Button("完成", ImVec2(120.0F, 0.0F))) {
+                ImGui::CloseCurrentPopup();
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("删除节点", ImVec2(120.0F, 0.0F))) {
+                const NodeId removed_id = node->id;
+                if (graph_.remove_node(removed_id).ok()) {
+                    view_.selected_node = 0;
+                    view_.positions.erase(removed_id);
+                }
+                edit_node_ = 0;
+                ImGui::CloseCurrentPopup();
+            }
+        } else {
+            ImGui::TextDisabled("节点已不存在");
+            ImGui::Separator();
+            if (ImGui::Button("关闭")) {
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
     }
 
     void draw_inspector() {
@@ -467,81 +600,7 @@ private:
             ImGui::Text("类型: %s", type_name.c_str());
             ImGui::TextDisabled("节点 #%lld", static_cast<long long>(node->id));
             ImGui::Separator();
-            if (node->type == NodeType::ImageInput) {
-                ImGui::InputText("输入文件", &node->input_path);
-                if (ImGui::Button("选择输入文件...", ImVec2(-1.0F, 0.0F))) {
-                    file_browser_target_ = node->id;
-                    file_browser_filter_ = FileFilter::Images;
-                    file_browser_.open(node->input_path, FileFilter::Images);
-                }
-                if (node->input_path.empty()) {
-                    ImGui::TextColored(ImVec4(1.0F, 0.55F, 0.45F, 1.0F),
-                                       "请选择输入图像");
-                }
-            } else if (node->type == NodeType::Resize) {
-                ImGui::InputInt("宽度", &node->width, 32, 128);
-                ImGui::InputInt("高度", &node->height, 32, 128);
-                const bool valid = node->width > 0 && node->height > 0 &&
-                                   node->width % 32 == 0 && node->height % 32 == 0;
-                if (!valid) {
-                    ImGui::TextColored(ImVec4(1.0F, 0.55F, 0.45F, 1.0F),
-                                       "宽高必须为 32 的正整数倍");
-                }
-            } else if (node->type == NodeType::Model) {
-                const ModelInfo* current_info = find_model_info(node->model_type);
-                const std::string preview =
-                    current_info != nullptr
-                        ? current_info->display_name
-                        : node->model_type + "（不支持）";
-                if (ImGui::BeginCombo("模型类型", preview.c_str())) {
-                    for (const ModelInfo& item : supported_models()) {
-                        const bool selected = node->model_type == item.type;
-                        if (ImGui::Selectable(item.display_name.c_str(), selected)) {
-                            const std::string old_default =
-                                default_model_path(node->model_type);
-                            if (node->model_path.empty() ||
-                                node->model_path == old_default) {
-                                node->model_path = item.default_path;
-                            }
-                            node->model_type = item.type;
-                        }
-                        if (selected) {
-                            ImGui::SetItemDefaultFocus();
-                        }
-                    }
-                    ImGui::EndCombo();
-                }
-                if (find_model_info(node->model_type) == nullptr) {
-                    ImGui::TextColored(ImVec4(1.0F, 0.45F, 0.45F, 1.0F),
-                                       "不支持的模型类型，运行时会直接报错");
-                }
-                ImGui::InputText("权重路径", &node->model_path);
-                if (ImGui::Button("选择权重文件...", ImVec2(-1.0F, 0.0F))) {
-                    file_browser_target_ = node->id;
-                    file_browser_filter_ = FileFilter::ModelWeights;
-                    file_browser_.open(node->model_path, FileFilter::ModelWeights);
-                }
-                if (ImGui::Button("恢复默认权重", ImVec2(-1.0F, 0.0F))) {
-                    node->model_path = default_model_path(node->model_type);
-                }
-                ImGui::SliderFloat("阈值", &node->threshold, 0.0F, 1.0F, "%.2f");
-                ImGui::TextWrapped(
-                    "双击画布中的模型节点可查看完整模型结构和最新结果。");
-            } else if (node->type == NodeType::OutputPreview) {
-                if (result_texture_.valid()) {
-                    const GraphPreview preview = make_preview(result_texture_);
-                    const ImVec2 size = fit_image(preview, 280.0F, 180.0F);
-                    ImGui::Image(preview.texture, size);
-                    ImGui::TextDisabled("最新推理 overlay 预览");
-                } else {
-                    ImGui::TextDisabled("尚无预览结果");
-                }
-            } else if (node->type == NodeType::WriteFile) {
-                ImGui::InputTextWithHint("输出前缀", "留空则 res/result/<输入文件名>",
-                                         &node->output_prefix);
-                ImGui::TextWrapped(
-                    "会写出 <前缀>_mask.png 和 <前缀>_overlay.png。前缀目录会自动创建。");
-            }
+            draw_node_fields(node);
             ImGui::Separator();
             if (ImGui::Button("删除节点", ImVec2(-1.0F, 0.0F))) {
                 const NodeId removed_id = node->id;
@@ -643,6 +702,8 @@ private:
     int run_counter_{0};
     bool open_model_detail_{false};
     NodeId detail_model_node_{0};
+    bool open_edit_node_{false};
+    NodeId edit_node_{0};
 };
 
 }
