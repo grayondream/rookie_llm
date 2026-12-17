@@ -1,28 +1,16 @@
-#include <algorithm>
 #include <cmath>
-#include <cstdint>
 #include <filesystem>
 #include <iostream>
 #include <optional>
-#include <span>
-#include <stdexcept>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
 
-#include <opencv2/core.hpp>
-#include <opencv2/imgcodecs.hpp>
-#include <opencv2/imgproc.hpp>
-
-#include "io/image.h"
-#include "io/model_loader.h"
-#include "tensor/shape.h"
-#include "tensor/tensor.h"
+#include "infer/inference.h"
 
 namespace {
 
-constexpr const char* kDefaultOutputDirectory = "res/result";
 constexpr const char* kDefaultUPerNetModel =
     "res/models/upernet-convnext-base/model.rkweight";
 constexpr const char* kDefaultCarvanaModel = "res/models/carvana/model.rkweight";
@@ -34,37 +22,11 @@ constexpr int kDefaultCarvanaHeight = 160;
 constexpr int kDefaultFaceOccWidth = 512;
 constexpr int kDefaultFaceOccHeight = 288;
 constexpr float kDefaultThreshold = 0.5F;
-constexpr int kUPerNetCarClass = 20;
 
-enum class Normalization {
-    None,
-    ImageNet,
-};
-
-enum class ModelType {
-    UPerNet,
-    Carvana,
-    FaceOcc,
-};
-
-struct Crop {
-    int x{0};
-    int y{0};
-    int width{0};
-    int height{0};
-};
-
-struct Options {
-    std::filesystem::path input;
-    std::filesystem::path model;
-    std::filesystem::path output_prefix;
-    std::optional<Crop> crop;
-    std::optional<Normalization> normalization;
-    ModelType model_type{ModelType::UPerNet};
-    int width{0};
-    int height{0};
-    float threshold{kDefaultThreshold};
-};
+using rookie::infer::Crop;
+using rookie::infer::ModelType;
+using rookie::infer::Normalization;
+using Options = rookie::infer::Options;
 
 struct ParseResult {
     std::optional<Options> options;
@@ -319,256 +281,6 @@ ParseResult parse_options(int argc, char** argv) {
     return result;
 }
 
-std::string_view model_type_name(ModelType type) {
-    switch (type) {
-        case ModelType::UPerNet:
-            return "UPerNet";
-        case ModelType::Carvana:
-            return "Carvana";
-        case ModelType::FaceOcc:
-            return "FaceOcc";
-    }
-    return "Unknown";
-}
-
-std::filesystem::path mask_path_for(const std::filesystem::path& prefix) {
-    return std::filesystem::path(prefix.string() + "_mask.png");
-}
-
-std::filesystem::path overlay_path_for(const std::filesystem::path& prefix) {
-    return std::filesystem::path(prefix.string() + "_overlay.png");
-}
-
-cv::Mat load_rgb(const std::filesystem::path& path) {
-    const cv::Mat bgr = cv::imread(path.string(), cv::IMREAD_COLOR);
-    if (bgr.empty()) {
-        throw std::runtime_error("failed to read image: " + path.string());
-    }
-    cv::Mat rgb;
-    cv::cvtColor(bgr, rgb, cv::COLOR_BGR2RGB);
-    return rgb;
-}
-
-struct Letterboxed {
-    cv::Mat rgb;
-    int left{0};
-    int top{0};
-    int content_width{0};
-    int content_height{0};
-};
-
-Letterboxed letterbox(const cv::Mat& rgb, int target_width, int target_height) {
-    const double scale = std::min(static_cast<double>(target_width) / rgb.cols,
-                                  static_cast<double>(target_height) / rgb.rows);
-    const int content_width =
-        std::min(target_width, std::max(1, static_cast<int>(std::lround(rgb.cols * scale))));
-    const int content_height =
-        std::min(target_height, std::max(1, static_cast<int>(std::lround(rgb.rows * scale))));
-
-    cv::Mat resized;
-    cv::resize(rgb, resized, cv::Size(content_width, content_height), 0.0, 0.0,
-               scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR);
-
-    const int left = (target_width - content_width) / 2;
-    const int right = target_width - content_width - left;
-    const int top = (target_height - content_height) / 2;
-    const int bottom = target_height - content_height - top;
-
-    cv::Mat padded;
-    cv::copyMakeBorder(resized, padded, top, bottom, left, right, cv::BORDER_CONSTANT,
-                       cv::Scalar(0, 0, 0));
-    if (!padded.isContinuous()) {
-        padded = padded.clone();
-    }
-    return Letterboxed{std::move(padded), left, top, content_width, content_height};
-}
-
-void ensure_parent_directory(const std::filesystem::path& path) {
-    const std::filesystem::path parent = path.parent_path();
-    if (parent.empty()) {
-        return;
-    }
-    std::error_code error;
-    std::filesystem::create_directories(parent, error);
-    if (error) {
-        throw std::runtime_error("failed to create output directory " + parent.string() +
-                                 ": " + error.message());
-    }
-}
-
-int run(const Options& options) {
-    if (!std::filesystem::exists(options.input)) {
-        throw std::runtime_error("input image does not exist: " + options.input.string());
-    }
-    if (!std::filesystem::exists(options.model)) {
-        throw std::runtime_error("model file does not exist: " + options.model.string());
-    }
-
-    std::cout << "loading model: " << options.model << '\n';
-    std::optional<rookie::models::UPerNet> upernet_model;
-    std::optional<rookie::models::CarvanaUnet> carvana_model;
-    std::optional<rookie::models::Resnet18Unet> faceocc_model;
-    if (options.model_type == ModelType::UPerNet) {
-        auto loaded = rookie::io::load_upernet(options.model.string());
-        if (!loaded.ok()) {
-            throw std::runtime_error("failed to load model: " + loaded.status().message);
-        }
-        upernet_model.emplace(std::move(loaded.value()));
-    } else if (options.model_type == ModelType::Carvana) {
-        auto loaded = rookie::io::load_carvana_unet(options.model.string());
-        if (!loaded.ok()) {
-            throw std::runtime_error("failed to load model: " + loaded.status().message);
-        }
-        carvana_model.emplace(std::move(loaded.value()));
-    } else {
-        auto loaded = rookie::io::load_resnet18_unet(options.model.string());
-        if (!loaded.ok()) {
-            throw std::runtime_error("failed to load model: " + loaded.status().message);
-        }
-        faceocc_model.emplace(std::move(loaded.value()));
-    }
-
-    const cv::Mat rgb = load_rgb(options.input);
-    cv::Mat source = rgb;
-    cv::Rect crop_rect{0, 0, rgb.cols, rgb.rows};
-    if (options.crop) {
-        const Crop& crop = *options.crop;
-        if (crop.x + crop.width > rgb.cols || crop.y + crop.height > rgb.rows) {
-            throw std::runtime_error("crop rectangle is outside the image");
-        }
-        crop_rect = cv::Rect{crop.x, crop.y, crop.width, crop.height};
-        source = rgb(crop_rect);
-    }
-    Letterboxed letterboxed;
-    if (options.model_type == ModelType::UPerNet) {
-        const double scale = std::min(static_cast<double>(options.width) / source.cols,
-                                      static_cast<double>(options.height) / source.rows);
-        const int interpolation = scale < 1.0 ? cv::INTER_AREA : cv::INTER_LINEAR;
-        cv::Mat stretched;
-        cv::resize(source, stretched, cv::Size(options.width, options.height), 0.0, 0.0,
-                   interpolation);
-        if (!stretched.isContinuous()) {
-            stretched = stretched.clone();
-        }
-        letterboxed = Letterboxed{std::move(stretched), 0, 0, options.width,
-                                  options.height};
-    } else {
-        letterboxed = letterbox(source, options.width, options.height);
-    }
-
-    rookie::io::ImageNormalization normalization;
-    if (options.normalization.value() == Normalization::ImageNet) {
-        normalization.mean = {0.485F, 0.456F, 0.406F};
-        normalization.std = {0.229F, 0.224F, 0.225F};
-    }
-
-    const auto input_tensor = rookie::io::rgb8_to_tensor(
-        std::span<const std::uint8_t>(letterboxed.rgb.data,
-                                     letterboxed.rgb.total() * letterboxed.rgb.channels()),
-        options.height, options.width, normalization);
-    if (!input_tensor.ok()) {
-        throw std::runtime_error("failed to preprocess image: " +
-                                 input_tensor.status().message);
-    }
-
-    std::cout << "running " << model_type_name(options.model_type) << " on "
-              << options.width << 'x' << options.height << " (content "
-              << letterboxed.content_width << 'x' << letterboxed.content_height << " at "
-              << letterboxed.left << ',' << letterboxed.top << ")\n";
-    rookie::common::Result<rookie::tensor::Tensor> forward =
-        rookie::common::Status::error(rookie::common::StatusCode::Internal, "no model");
-    if (options.model_type == ModelType::UPerNet) {
-        forward = upernet_model->forward(input_tensor.value());
-    } else if (options.model_type == ModelType::Carvana) {
-        forward = carvana_model->forward(input_tensor.value());
-    } else {
-        forward = faceocc_model->forward(input_tensor.value());
-    }
-    if (!forward.ok()) {
-        throw std::runtime_error("model forward failed: " + forward.status().message);
-    }
-
-    const rookie::tensor::Tensor& logits = forward.value();
-    const int output_channels = options.model_type == ModelType::UPerNet
-                                    ? 150
-                                    : (options.model_type == ModelType::Carvana ? 2 : 1);
-    const rookie::tensor::Shape expected_shape{1, output_channels, options.height,
-                                               options.width};
-    if (logits.shape() != expected_shape) {
-        throw std::runtime_error("unexpected model output shape");
-    }
-
-    std::optional<std::vector<std::uint8_t>> mask_values;
-    if (options.model_type == ModelType::UPerNet) {
-        auto mask = rookie::io::logits_to_class_mask(logits, kUPerNetCarClass,
-                                                     options.threshold);
-        if (!mask.ok()) {
-            throw std::runtime_error("failed to postprocess logits: " +
-                                     mask.status().message);
-        }
-        mask_values.emplace(std::move(mask.value()));
-    } else if (options.model_type == ModelType::Carvana) {
-        auto mask = rookie::io::logits_to_binary_mask(logits, 1, options.threshold);
-        if (!mask.ok()) {
-            throw std::runtime_error("failed to postprocess logits: " +
-                                     mask.status().message);
-        }
-        mask_values.emplace(std::move(mask.value()));
-    } else {
-        auto mask = rookie::io::logits_to_mask(logits, options.threshold);
-        if (!mask.ok()) {
-            throw std::runtime_error("failed to postprocess logits: " +
-                                     mask.status().message);
-        }
-        mask_values.emplace(std::move(mask.value()));
-    }
-    cv::Mat target_mask(options.height, options.width, CV_8UC1, mask_values->data());
-
-    const cv::Rect content{letterboxed.left, letterboxed.top, letterboxed.content_width,
-                           letterboxed.content_height};
-    const cv::Mat content_mask = target_mask(content);
-    cv::Mat crop_mask;
-    cv::resize(content_mask, crop_mask, source.size(), 0.0, 0.0, cv::INTER_NEAREST);
-    cv::Mat full_mask;
-    if (options.crop) {
-        full_mask = cv::Mat::zeros(rgb.size(), CV_8UC1);
-        crop_mask.copyTo(full_mask(crop_rect));
-    } else {
-        full_mask = std::move(crop_mask);
-    }
-
-    std::filesystem::path prefix = options.output_prefix;
-    if (prefix.empty()) {
-        prefix = std::filesystem::path(kDefaultOutputDirectory) / options.input.stem();
-    }
-    const std::filesystem::path mask_path = mask_path_for(prefix);
-    const std::filesystem::path overlay_path = overlay_path_for(prefix);
-    ensure_parent_directory(mask_path);
-    ensure_parent_directory(overlay_path);
-
-    if (!cv::imwrite(mask_path.string(), full_mask)) {
-        throw std::runtime_error("failed to write mask: " + mask_path.string());
-    }
-
-    cv::Mat bgr;
-    cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
-    cv::Mat highlight = bgr.clone();
-    highlight.setTo(cv::Scalar(0, 0, 255), full_mask);
-    cv::Mat blended;
-    cv::addWeighted(bgr, 0.6, highlight, 0.4, 0.0, blended);
-    if (!cv::imwrite(overlay_path.string(), blended)) {
-        throw std::runtime_error("failed to write overlay: " + overlay_path.string());
-    }
-
-    const double positive_ratio =
-        static_cast<double>(cv::countNonZero(full_mask)) /
-        static_cast<double>(full_mask.total());
-    std::cout << "mask: " << mask_path << '\n';
-    std::cout << "overlay: " << overlay_path << '\n';
-    std::cout << "positive: " << positive_ratio * 100.0 << "%\n";
-    return 0;
-}
-
 }
 
 int main(int argc, char** argv) {
@@ -584,7 +296,14 @@ int main(int argc, char** argv) {
     }
 
     try {
-        return run(*parsed.options);
+        std::ostringstream log;
+        const auto status = rookie::infer::run_inference(*parsed.options, log);
+        std::cout << log.str();
+        if (!status.ok()) {
+            std::cerr << "error: " << status.message << '\n';
+            return 1;
+        }
+        return 0;
     } catch (const std::exception& error) {
         std::cerr << "error: " << error.what() << '\n';
         return 1;

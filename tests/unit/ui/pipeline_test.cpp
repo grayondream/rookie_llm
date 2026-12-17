@@ -16,7 +16,7 @@ using rookie::ui::NodeGraph;
 using rookie::ui::NodeId;
 using rookie::ui::NodeType;
 using rookie::ui::PipelinePlan;
-using rookie::ui::build_inference_command;
+using rookie::ui::build_inference_request;
 using rookie::ui::copy_inference_outputs;
 using rookie::ui::default_model_path;
 using rookie::ui::find_nodes;
@@ -151,7 +151,7 @@ TEST(PipelineTest, RejectsInvalidThreshold) {
     EXPECT_EQ(planned.status().code, StatusCode::InvalidArgument);
 }
 
-TEST(PipelineTest, BuildsInferenceCommandWithResizeAndModel) {
+TEST(PipelineTest, BuildsInferenceRequestWithResizeAndModel) {
     NodeGraph graph = make_direct_graph();
     const NodeId input = node_ids_of_type(graph, NodeType::ImageInput)[0];
     const NodeId resize = graph.add_node(NodeType::Resize);
@@ -162,17 +162,20 @@ TEST(PipelineTest, BuildsInferenceCommandWithResizeAndModel) {
     ASSERT_TRUE(graph.connect(resize, 0, model, 0).ok());
     const auto planned = plan_pipeline(graph);
     ASSERT_TRUE(planned.ok()) << planned.status().message;
-    const auto command =
-        build_inference_command(planned.value(), "/tmp/rookie_ui_cache/result");
-    ASSERT_TRUE(command.ok()) << command.status().message;
-    const std::vector<std::string> expected{
-        "--input", "res/imgs/car.png", "--model-type", "upernet", "--threshold", "0.5",
-        "--model", "weights/model.rkweight", "--width", "256", "--height", "128",
-        "--output-prefix", "/tmp/rookie_ui_cache/result"};
-    EXPECT_EQ(command.value().arguments, expected);
+    const auto request =
+        build_inference_request(planned.value(), "/tmp/rookie_ui_cache/result");
+    ASSERT_TRUE(request.ok()) << request.status().message;
+    EXPECT_EQ(request.value().input_path, "res/imgs/car.png");
+    EXPECT_EQ(request.value().model_type, "upernet");
+    EXPECT_FLOAT_EQ(request.value().threshold, 0.5F);
+    EXPECT_EQ(request.value().model_path, "weights/model.rkweight");
+    EXPECT_EQ(request.value().width, 256);
+    EXPECT_EQ(request.value().height, 128);
+    EXPECT_EQ(request.value().cache_prefix,
+              std::filesystem::path("/tmp/rookie_ui_cache/result"));
 }
 
-TEST(PipelineTest, BuildsInferenceCommandOmittingOptionalFields) {
+TEST(PipelineTest, BuildsInferenceRequestOmittingOptionalFields) {
     const NodeGraph graph = make_direct_graph();
     const auto planned = plan_pipeline(graph);
     ASSERT_TRUE(planned.ok());
@@ -180,12 +183,25 @@ TEST(PipelineTest, BuildsInferenceCommandOmittingOptionalFields) {
     plan.model_type = "carvana";
     plan.model_path.clear();
     plan.threshold = 0.25F;
-    const auto command = build_inference_command(plan, "/tmp/cache_prefix");
-    ASSERT_TRUE(command.ok());
-    const std::vector<std::string> expected{
-        "--input", "res/imgs/car.png", "--model-type", "carvana", "--threshold", "0.25",
-        "--output-prefix", "/tmp/cache_prefix"};
-    EXPECT_EQ(command.value().arguments, expected);
+    const auto request = build_inference_request(plan, "/tmp/cache_prefix");
+    ASSERT_TRUE(request.ok());
+    EXPECT_EQ(request.value().input_path, "res/imgs/car.png");
+    EXPECT_EQ(request.value().model_type, "carvana");
+    EXPECT_FLOAT_EQ(request.value().threshold, 0.25F);
+    EXPECT_TRUE(request.value().model_path.empty());
+    EXPECT_EQ(request.value().width, 0);
+    EXPECT_EQ(request.value().height, 0);
+    EXPECT_EQ(request.value().cache_prefix,
+              std::filesystem::path("/tmp/cache_prefix"));
+}
+
+TEST(PipelineTest, RejectsEmptyInferenceCachePrefix) {
+    const NodeGraph graph = make_direct_graph();
+    const auto planned = plan_pipeline(graph);
+    ASSERT_TRUE(planned.ok());
+    const auto request = build_inference_request(planned.value(), "");
+    ASSERT_FALSE(request.ok());
+    EXPECT_EQ(request.status().code, StatusCode::InvalidArgument);
 }
 
 TEST(PipelineTest, ResolvesConfiguredOrDerivedOutputPrefix) {

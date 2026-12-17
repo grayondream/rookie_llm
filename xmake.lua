@@ -28,7 +28,7 @@ option_end()
 option("with_opencv")
     set_default(true)
     set_showmenu(true)
-    set_description("Build rookie_app with OpenCV image I/O")
+    set_description("Build rookie_infer and rookie_app with OpenCV image I/O")
 option_end()
 
 option("with_ui")
@@ -79,8 +79,9 @@ target("rookie_core")
     set_kind("static")
     add_includedirs("src", {public = true})
     add_packages("spdlog")
+    add_cxflags("-fPIC")
     add_files("src/**.cpp")
-    remove_files("src/app/**.cpp", "src/ui/**.cpp")
+    remove_files("src/app/**.cpp", "src/ui/**.cpp", "src/infer/**.cpp")
     if has_config("cpu_simd") and is_arch("x86_64") then
         add_defines("ROOKIE_WITH_CPU_SIMD=1")
         add_files("src/ops/simd/**.cpp", {force = {cxflags = {"-mavx2", "-mfma"}}})
@@ -96,7 +97,13 @@ target("rookie_tests")
     add_deps("rookie_core", "rookie_ui_logic")
     add_includedirs("tests", {public = true})
     add_packages("gtest")
+    add_syslinks("dl")
     add_files("tests/**.cpp")
+    if has_config("with_opencv") then
+        add_deps("rookie_infer")
+    else
+        remove_files("tests/unit/infer/*.cpp")
+    end
     if has_config("cpu_simd") and is_arch("x86_64") then
         add_defines("ROOKIE_WITH_CPU_SIMD=1")
     end
@@ -106,10 +113,17 @@ target("rookie_tests")
     end
 
 if has_config("with_opencv") then
+    target("rookie_infer")
+        set_kind("shared")
+        add_deps("rookie_core")
+        add_includedirs("src", {public = true})
+        add_packages("opencv")
+        add_files("src/infer/**.cpp")
+
     target("rookie_app")
         set_kind("binary")
-        add_deps("rookie_core")
-        add_packages("opencv")
+        add_deps("rookie_infer")
+        add_includedirs("src")
         add_files("src/app/**.cpp")
 end
 
@@ -117,7 +131,9 @@ if has_config("with_ui") and has_config("with_opencv") then
     target("rookie_ui")
         set_kind("binary")
         add_deps("rookie_ui_logic")
+        add_deps("rookie_infer", {links = false})
         add_packages("imgui", "libsdl2", "opencv")
+        add_syslinks("dl")
         add_defines("SDL_MAIN_HANDLED")
         add_files("src/ui/gui/*.cpp")
 end

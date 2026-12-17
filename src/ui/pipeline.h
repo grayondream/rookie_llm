@@ -29,14 +29,19 @@ struct PipelinePlan {
     std::vector<WriteTarget> write_targets;
 };
 
-struct InferenceCommand {
-    std::vector<std::string> arguments;
+struct InferenceRequest {
+    std::string input_path;
+    std::string model_type;
+    std::string model_path;
+    int width{0};
+    int height{0};
+    float threshold{0.5F};
     std::filesystem::path cache_prefix;
 };
 
 [[nodiscard]] common::Result<PipelinePlan> plan_pipeline(const NodeGraph& graph);
 
-[[nodiscard]] common::Result<InferenceCommand> build_inference_command(
+[[nodiscard]] common::Result<InferenceRequest> build_inference_request(
     const PipelinePlan& plan, const std::filesystem::path& cache_prefix);
 
 [[nodiscard]] std::string resolve_output_prefix(const PipelinePlan& plan,

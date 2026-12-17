@@ -1,9 +1,6 @@
 #include "ui/pipeline.h"
 
 #include <cmath>
-#include <iomanip>
-#include <locale>
-#include <sstream>
 
 #include "ui/model_catalog.h"
 
@@ -13,13 +10,6 @@ namespace {
 
 bool valid_resize_dimension(int dimension) {
     return dimension > 0 && dimension % 32 == 0;
-}
-
-std::string format_float(float value) {
-    std::ostringstream stream;
-    stream.imbue(std::locale::classic());
-    stream << std::setprecision(6) << value;
-    return stream.str();
 }
 
 }
@@ -119,33 +109,21 @@ common::Result<PipelinePlan> plan_pipeline(const NodeGraph& graph) {
     return plan;
 }
 
-common::Result<InferenceCommand> build_inference_command(
+common::Result<InferenceRequest> build_inference_request(
     const PipelinePlan& plan, const std::filesystem::path& cache_prefix) {
     if (cache_prefix.empty()) {
         return common::Status::error(common::StatusCode::InvalidArgument,
                                      "cache prefix is empty");
     }
-    InferenceCommand command;
-    command.cache_prefix = cache_prefix;
-    command.arguments.push_back("--input");
-    command.arguments.push_back(plan.input_path);
-    command.arguments.push_back("--model-type");
-    command.arguments.push_back(plan.model_type);
-    command.arguments.push_back("--threshold");
-    command.arguments.push_back(format_float(plan.threshold));
-    if (!plan.model_path.empty()) {
-        command.arguments.push_back("--model");
-        command.arguments.push_back(plan.model_path);
-    }
-    if (plan.has_resize) {
-        command.arguments.push_back("--width");
-        command.arguments.push_back(std::to_string(plan.width));
-        command.arguments.push_back("--height");
-        command.arguments.push_back(std::to_string(plan.height));
-    }
-    command.arguments.push_back("--output-prefix");
-    command.arguments.push_back(cache_prefix.string());
-    return command;
+    InferenceRequest request;
+    request.input_path = plan.input_path;
+    request.model_type = plan.model_type;
+    request.model_path = plan.model_path;
+    request.width = plan.has_resize ? plan.width : 0;
+    request.height = plan.has_resize ? plan.height : 0;
+    request.threshold = plan.threshold;
+    request.cache_prefix = cache_prefix;
+    return request;
 }
 
 std::string resolve_output_prefix(const PipelinePlan& plan,

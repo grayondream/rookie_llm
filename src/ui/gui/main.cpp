@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -5,6 +6,7 @@
 
 #include "app.h"
 #include "ui/graph.h"
+#include "ui/inference_library.h"
 #include "ui/pipeline.h"
 
 namespace {
@@ -18,8 +20,9 @@ void print_usage(std::ostream& stream) {
 }
 
 int run_self_check() {
-    using rookie::ui::build_inference_command;
+    using rookie::ui::build_inference_request;
     using rookie::ui::make_default_graph;
+    using rookie::ui::resolve_inference_library_path;
     using rookie::ui::plan_pipeline;
     const rookie::ui::NodeGraph graph = make_default_graph();
     const auto plan = plan_pipeline(graph);
@@ -27,10 +30,10 @@ int run_self_check() {
         std::cerr << "plan failed: " << plan.status().message << '\n';
         return 1;
     }
-    const auto command =
-        build_inference_command(plan.value(), "/tmp/rookie_ui_self_check/result");
-    if (!command.ok()) {
-        std::cerr << "command failed: " << command.status().message << '\n';
+    const auto request =
+        build_inference_request(plan.value(), "/tmp/rookie_ui_self_check/result");
+    if (!request.ok()) {
+        std::cerr << "request failed: " << request.status().message << '\n';
         return 1;
     }
     std::cout << "nodes: " << graph.nodes().size()
@@ -42,11 +45,16 @@ int run_self_check() {
               << '\n';
     std::cout << "preview nodes: " << plan.value().preview_nodes.size()
               << " write nodes: " << plan.value().write_targets.size() << '\n';
-    std::cout << "args:";
-    for (const std::string& argument : command.value().arguments) {
-        std::cout << ' ' << argument;
-    }
-    std::cout << '\n';
+    std::cout << "request: input=" << request.value().input_path
+              << " model=" << request.value().model_type << " "
+              << request.value().model_path
+              << " resize=" << request.value().width << 'x' << request.value().height
+              << " threshold=" << request.value().threshold << '\n';
+    const std::filesystem::path library_path = resolve_inference_library_path();
+    std::error_code error;
+    std::cout << "inference library: " << library_path.string()
+              << " exists=" << (std::filesystem::exists(library_path, error) ? "true" : "false")
+              << '\n';
     return 0;
 }
 

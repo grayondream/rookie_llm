@@ -27,7 +27,7 @@
 #include "ui/graph.h"
 #include "ui/model_catalog.h"
 #include "ui/pipeline.h"
-#include "ui/process.h"
+#include "ui/inference_library.h"
 
 namespace rookie::ui::gui {
 
@@ -128,23 +128,6 @@ ImVec2 fit_image(const GraphPreview& preview, float max_width, float max_height)
         width = height * aspect;
     }
     return ImVec2(width, height);
-}
-
-std::filesystem::path inference_executable_path() {
-    if (const char* value = std::getenv("ROOKIE_APP");
-        value != nullptr && value[0] != '\0') {
-        return std::filesystem::path{value};
-    }
-    std::error_code error;
-    const std::filesystem::path self =
-        std::filesystem::read_symlink("/proc/self/exe", error);
-    if (!error) {
-        const std::filesystem::path sibling = self.parent_path() / "rookie_app";
-        if (std::filesystem::exists(sibling, error)) {
-            return sibling;
-        }
-    }
-    return std::filesystem::path{"rookie_app"};
 }
 
 class Application {
@@ -335,9 +318,9 @@ private:
             return;
         }
         const std::filesystem::path cache_prefix = cache_directory / "result";
-        const auto command = build_inference_command(plan, cache_prefix);
-        if (!command.ok()) {
-            set_run_failure(command.status().message, {});
+        const auto inference_request = build_inference_request(plan, cache_prefix);
+        if (!inference_request.ok()) {
+            set_run_failure(inference_request.status().message, {});
             return;
         }
         std::vector<std::string> output_prefixes;
@@ -357,25 +340,22 @@ private:
             run_state_.has_preview = false;
             run_state_.new_result = false;
         }
-        const std::filesystem::path executable = inference_executable_path();
-        const std::vector<std::string> arguments = command.value().arguments;
+        const std::filesystem::path library_path = resolve_inference_library_path();
+        const InferenceRequest request = inference_request.value();
         worker_ = std::jthread(
-            [this, executable, arguments, cache_prefix, output_prefixes, has_preview]() {
-                const auto process = run_process(executable, arguments);
-                if (!process.ok()) {
-                    set_run_failure("启动推理进程失败: " + process.status().message, {});
+            [this, library_path, request, cache_prefix, output_prefixes, has_preview]() {
+                const auto output = run_inference_library(library_path, request);
+                if (!output.ok()) {
+                    set_run_failure("加载推理动态库失败: " + output.status().message, {});
                     return;
                 }
-                if (process.value().exit_code != 0) {
-                    const std::string detail =
-                        last_non_empty_line(process.value().output);
-                    std::string message =
-                        "推理失败，退出码 " +
-                        std::to_string(process.value().exit_code);
+                if (!output.value().success) {
+                    const std::string detail = last_non_empty_line(output.value().output);
+                    std::string message = "推理失败";
                     if (!detail.empty()) {
                         message += ": " + detail;
                     }
-                    set_run_failure(message, process.value().output);
+                    set_run_failure(message, output.value().output);
                     return;
                 }
                 if (!output_prefixes.empty()) {
@@ -383,11 +363,11 @@ private:
                         copy_inference_outputs(cache_prefix, output_prefixes);
                     if (!copied.ok()) {
                         set_run_failure("写文件失败: " + copied.message,
-                                        process.value().output);
+                                        output.value().output);
                         return;
                     }
                 }
-                set_run_success(cache_prefix, has_preview, process.value().output);
+                set_run_success(cache_prefix, has_preview, output.value().output);
             });
     }
 
@@ -460,7 +440,7 @@ private:
             "从右侧输出圆点拖到左侧输入圆点连线；滚轮缩放；左键空白处或中键拖动平移。"
             "节点上的参数可直接修改，双击输入节点选择图片，双击模型节点查看完整结构。");
         ImGui::Separator();
-        ImGui::TextDisabled("推理在独立 rookie_app 子进程中执行。");
+        ImGui::TextDisabled("推理由独立动态库 librookie_infer.so 通过 C ABI 加载执行。");
     }
 
     void draw_node_fields(Node* node, bool close_edit_on_browser = false) {
