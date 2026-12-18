@@ -37,6 +37,16 @@ option("with_ui")
     set_description("Build rookie_ui node graph editor with Dear ImGui and SDL2")
 option_end()
 
+option("with_fuzztest")
+    set_default(false)
+    set_showmenu(true)
+    set_description("Build rookie_fuzz targets with Google FuzzTest and Clang")
+option_end()
+
+if has_config("with_fuzztest") then
+    add_requires("fuzztest 2026.06.29")
+end
+
 if has_config("with_ui") and has_config("with_opencv") then
     add_requires("imgui v1.92.9", {configs = {
         sdl2 = true,
@@ -99,6 +109,7 @@ target("rookie_tests")
     add_packages("gtest")
     add_syslinks("dl")
     add_files("tests/**.cpp")
+    remove_files("tests/fuzz/**.cpp")
     if has_config("with_opencv") then
         add_deps("rookie_infer")
     else
@@ -136,4 +147,31 @@ if has_config("with_ui") and has_config("with_opencv") then
         add_syslinks("dl")
         add_defines("SDL_MAIN_HANDLED")
         add_files("src/ui/gui/*.cpp")
+end
+
+if has_config("with_fuzztest") then
+    target("rookie_fuzz")
+        set_kind("binary")
+        add_includedirs("src")
+        add_packages("fuzztest")
+        add_syslinks("dl", "pthread", "m")
+        add_files("tests/fuzz/*.cpp",
+                  "src/io/weight_file.cpp",
+                  "src/io/image.cpp",
+                  "src/tensor/tensor.cpp",
+                  "src/common/status.cpp")
+        on_config(function (target)
+            if not target:has_tool("cxx", "clang", "clangxx") then
+                raise("rookie_fuzz requires Clang; configure with --cc=clang --cxx=clang++")
+            end
+            target:add("cxflags",
+                       "-g",
+                       "-DFUZZING_BUILD_MODE_UNSAFE_FOR_PRODUCTION",
+                       "-UNDEBUG",
+                       "-fsanitize=address",
+                       "-DADDRESS_SANITIZER",
+                       "-fsanitize-coverage=inline-8bit-counters",
+                       "-fsanitize-coverage=trace-cmp")
+            target:add("ldflags", "-fsanitize=address")
+        end)
 end
